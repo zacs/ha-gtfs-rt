@@ -19,6 +19,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from custom_components.gtfs_rt.feed import (
     ACCEPT,
+    CarriageOccupancy,
     FeedAuthError,
     FeedFetchError,
     InvalidFeedError,
@@ -270,6 +271,173 @@ def test_deleted_vehicles_are_ignored() -> None:
     vehicles.entity[0].is_deleted = True
 
     assert build_departures(trips, vehicles, NOW)["A"][0].latitude is None
+
+
+def test_direction_id_parsed_and_distinguished_from_unset() -> None:
+    """direction_id is 0 or 1 when set, and None when omitted (not protobuf default 0)."""
+    trips = make_feed()
+    add_trip(trips, "d0", "RED", stops={"A": 2}, direction_id=0)
+    add_trip(trips, "d1", "RED", stops={"A": 4}, direction_id=1)
+    add_trip(trips, "unset", "RED", stops={"A": 6})
+
+    departures = build_departures(trips, None, NOW)["A"]
+
+    assert [(d.trip_id, d.direction_id) for d in departures] == [
+        ("d0", 0),
+        ("d1", 1),
+        ("unset", None),
+    ]
+
+
+def test_direction_id_falls_back_to_matching_trip_vehicle() -> None:
+    """direction_id can come from VehiclePosition when the trip update omits it."""
+    trips = make_feed()
+    add_trip(trips, "t", "RED", stops={"A": 5})
+    vehicles = make_feed()
+    add_vehicle(vehicles, "train-1", trip_id="t", route_id="RED", direction_id=1)
+
+    departure = build_departures(trips, vehicles, NOW)["A"][0]
+
+    assert departure.direction_id == 1
+
+
+def test_vehicle_matching_prefers_trip_id_over_vehicle_id() -> None:
+    """Matching by trip_id wins over a stale vehicle_id match."""
+    trips = make_feed()
+    add_trip(trips, "t-current", "RED", stops={"A": 5}, vehicle_id="train-old")
+    vehicles = make_feed()
+    add_vehicle(vehicles, "train-old", trip_id="t-other", occupancy="EMPTY")
+    add_vehicle(
+        vehicles,
+        "train-new",
+        trip_id="t-current",
+        occupancy="FEW_SEATS_AVAILABLE",
+        occupancy_percentage=65,
+    )
+
+    departure = build_departures(trips, vehicles, NOW)["A"][0]
+
+    assert departure.occupancy == "FEW_SEATS_AVAILABLE"
+    assert departure.occupancy_percentage == 65
+
+
+def test_occupancy_percentage_from_vehicle_position() -> None:
+    """Vehicle-level occupancy_percentage is preserved on the departure."""
+    trips = make_feed()
+    add_trip(trips, "t", "100", stops={"A": 5})
+    vehicles = make_feed()
+    add_vehicle(
+        vehicles,
+        "bus",
+        trip_id="t",
+        occupancy="FEW_SEATS_AVAILABLE",
+        occupancy_percentage=72,
+    )
+
+    departure = build_departures(trips, vehicles, NOW)["A"][0]
+
+    assert departure.occupancy == "FEW_SEATS_AVAILABLE"
+    assert departure.occupancy_percentage == 72
+    assert departure.carriages == ()
+
+
+def test_multi_carriage_details_sorted_and_aggregated() -> None:
+    """Per-car crowding is sorted by sequence and aggregated when top-level is unset."""
+    trips = make_feed()
+    add_trip(trips, "t", "RED", stops={"A": 5})
+    vehicles = make_feed()
+    add_vehicle(
+        vehicles,
+        "train-1",
+        trip_id="t",
+        carriages=[
+            {
+                "id": "car-2",
+                "label": "7002",
+                "carriage_sequence": 2,
+                "occupancy": "STANDING_ROOM_ONLY",
+                "occupancy_percentage": 80,
+            },
+            {
+                "id": "car-1",
+                "label": "7001",
+                "carriage_sequence": 1,
+                "occupancy": "MANY_SEATS_AVAILABLE",
+                "occupancy_percentage": 20,
+            },
+        ],
+    )
+
+    departure = build_departures(trips, vehicles, NOW)["A"][0]
+
+    # Average of MANY_SEATS_AVAILABLE (1) and STANDING_ROOM_ONLY (3) -> FEW_SEATS_AVAILABLE (2).
+    assert departure.occupancy == "FEW_SEATS_AVAILABLE"
+    assert departure.occupancy_percentage == 50
+    assert departure.carriages == (
+        CarriageOccupancy(
+            id="car-1",
+            label="7001",
+            carriage_sequence=1,
+            occupancy="MANY_SEATS_AVAILABLE",
+            occupancy_percentage=20,
+        ),
+        CarriageOccupancy(
+            id="car-2",
+            label="7002",
+            carriage_sequence=2,
+            occupancy="STANDING_ROOM_ONLY",
+            occupancy_percentage=80,
+        ),
+    )
+
+
+def test_multi_carriage_overrides_top_level_no_data_available() -> None:
+    """Carriage occupancy fills in when top-level status is NO_DATA_AVAILABLE."""
+    trips = make_feed()
+    add_trip(trips, "t", "RED", stops={"A": 5})
+    vehicles = make_feed()
+    add_vehicle(
+        vehicles,
+        "train-1",
+        trip_id="t",
+        occupancy="NO_DATA_AVAILABLE",
+        carriages=[
+            {"id": "c1", "occupancy": "FULL", "occupancy_percentage": -1},
+            {"id": "c2", "occupancy": "NO_DATA_AVAILABLE"},
+        ],
+    )
+
+    departure = build_departures(trips, vehicles, NOW)["A"][0]
+
+    assert departure.occupancy == "FULL"
+    assert departure.occupancy_percentage is None
+    assert departure.carriages[0].occupancy_percentage is None
+
+
+def test_multi_carriage_non_scale_status_and_no_data_fallback() -> None:
+    """Non-crowding carriage statuses fall back cleanly; empty carriages stay None."""
+    trips = make_feed()
+    add_trip(trips, "t1", "RED", stops={"A": 5})
+    add_trip(trips, "t2", "RED", stops={"A": 8})
+    vehicles = make_feed()
+    add_vehicle(
+        vehicles,
+        "train-1",
+        trip_id="t1",
+        carriages=[{"id": "c1", "occupancy": "NOT_ACCEPTING_PASSENGERS"}],
+    )
+    add_vehicle(
+        vehicles,
+        "train-2",
+        trip_id="t2",
+        occupancy="NO_DATA_AVAILABLE",
+        carriages=[{"id": "c1", "occupancy": "NO_DATA_AVAILABLE"}],
+    )
+
+    departures = build_departures(trips, vehicles, NOW)["A"]
+
+    assert departures[0].occupancy == "NOT_ACCEPTING_PASSENGERS"
+    assert departures[1].occupancy == "NO_DATA_AVAILABLE"
 
 
 def test_unknown_enum_values_have_no_name() -> None:
