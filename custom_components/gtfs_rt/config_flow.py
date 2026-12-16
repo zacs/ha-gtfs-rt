@@ -22,12 +22,16 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     ObjectSelector,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
 )
 
 from .const import (
+    CONF_DIRECTION_ID,
     CONF_HEADERS,
     CONF_ROUTE,
     CONF_STOP_ID,
@@ -47,6 +51,9 @@ from .feed import (
 _LOGGER = logging.getLogger(__name__)
 
 _URL_SELECTOR = TextSelector(TextSelectorConfig(type=TextSelectorType.URL))
+_DIRECTION_SELECTOR = SelectSelector(
+    SelectSelectorConfig(options=["0", "1"], mode=SelectSelectorMode.DROPDOWN)
+)
 
 FEED_SCHEMA = vol.Schema(
     {
@@ -62,6 +69,7 @@ DEPARTURE_SCHEMA = vol.Schema(
         vol.Optional(CONF_NAME): TextSelector(),
         vol.Required(CONF_STOP_ID): TextSelector(),
         vol.Optional(CONF_ROUTE): TextSelector(),
+        vol.Optional(CONF_DIRECTION_ID): _DIRECTION_SELECTOR,
     }
 )
 
@@ -179,10 +187,14 @@ class DepartureSubentryFlow(ConfigSubentryFlow):
                 unique_id=unique_id,
             )
 
-        suggested = dict(subentry.data)
-        # Leave the default name blank so it follows a new stop or route.
+        suggested: dict[str, Any] = dict(subentry.data)
+        if CONF_DIRECTION_ID in suggested and suggested[CONF_DIRECTION_ID] is not None:
+            suggested[CONF_DIRECTION_ID] = str(suggested[CONF_DIRECTION_ID])
+        # Leave the default name blank so it follows a new stop, route or direction.
         if subentry.title != _default_departure_title(
-            subentry.data[CONF_STOP_ID], subentry.data.get(CONF_ROUTE, "")
+            subentry.data[CONF_STOP_ID],
+            subentry.data.get(CONF_ROUTE, ""),
+            subentry.data.get(CONF_DIRECTION_ID),
         ):
             suggested[CONF_NAME] = subentry.title
         return self.async_show_form(
@@ -248,17 +260,31 @@ def _default_feed_title(url: str) -> str:
     return URL(url).host or "GTFS-Realtime"
 
 
-def _departure(user_input: Mapping[str, Any]) -> tuple[str, dict[str, str], str]:
+def _departure(user_input: Mapping[str, Any]) -> tuple[str, dict[str, Any], str]:
     """Return the title, data and unique ID for a departure subentry."""
     stop_id = user_input[CONF_STOP_ID].strip()
     route = (user_input.get(CONF_ROUTE) or "").strip()
-    data = {CONF_STOP_ID: stop_id}
+    raw_direction = user_input.get(CONF_DIRECTION_ID)
+    direction_id: int | None = None
+    if raw_direction is not None and str(raw_direction).strip() != "":
+        direction_id = int(str(raw_direction).strip())
+    data: dict[str, Any] = {CONF_STOP_ID: stop_id}
     if route:
         data[CONF_ROUTE] = route
+    if direction_id is not None:
+        data[CONF_DIRECTION_ID] = direction_id
     name = (user_input.get(CONF_NAME) or "").strip()
-    title = name or _default_departure_title(stop_id, route)
-    return title, data, f"{route}|{stop_id}"
+    title = name or _default_departure_title(stop_id, route, direction_id)
+    unique_id = (
+        f"{route}|{stop_id}|{direction_id}"
+        if direction_id is not None
+        else f"{route}|{stop_id}"
+    )
+    return title, data, unique_id
 
 
-def _default_departure_title(stop_id: str, route: str) -> str:
-    return f"{route} at {stop_id}" if route else f"Stop {stop_id}"
+def _default_departure_title(
+    stop_id: str, route: str, direction_id: int | None = None
+) -> str:
+    base = f"{route} at {stop_id}" if route else f"Stop {stop_id}"
+    return f"{base} (dir {direction_id})" if direction_id is not None else base

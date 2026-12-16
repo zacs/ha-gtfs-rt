@@ -30,6 +30,7 @@ from .common import (
     TRIP_URL,
     VEHICLE_URL,
     add_trip,
+    add_vehicle,
     advance_time,
     make_feed,
     standard_feeds,
@@ -152,6 +153,7 @@ async def test_state_and_attributes(hass: HomeAssistant) -> None:
                 "route_id": "100",
                 "trip_id": "t1",
                 "vehicle_id": "bus-1",
+                "direction_id": None,
                 "time": "2026-01-15T12:05:00-05:00",
                 "due_in": 5,
                 "occupancy": "MANY_SEATS_AVAILABLE",
@@ -160,6 +162,7 @@ async def test_state_and_attributes(hass: HomeAssistant) -> None:
                 "route_id": "100",
                 "trip_id": "t2",
                 "vehicle_id": None,
+                "direction_id": None,
                 "time": "2026-01-15T12:12:00-05:00",
                 "due_in": 12,
                 "occupancy": None,
@@ -425,3 +428,152 @@ async def test_countdown_updates_between_polls(
     assert state.state == "4"
     assert state.attributes["Due in"] == 4
     assert aioclient_mock.call_count == 1
+
+
+async def test_direction_id_filtering_and_attributes(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """direction_id filters departures to one direction (0 or 1), or any when unset."""
+    trips = make_feed()
+    add_trip(trips, "d0", "RED", stops={"PF_A01_C": 3}, direction_id=0)
+    add_trip(trips, "d1", "RED", stops={"PF_A01_C": 5}, direction_id=1)
+    add_trip(trips, "unset", "RED", stops={"PF_A01_C": 7})
+    aioclient_mock.get(TRIP_URL, content=trips.SerializeToString())
+
+    await setup_yaml(
+        hass,
+        {
+            "platform": "gtfs_rt",
+            "trip_update_url": TRIP_URL,
+            "departures": [
+                {
+                    "name": "Metro Dir 0",
+                    "route": "RED",
+                    "stopid": "PF_A01_C",
+                    "direction_id": 0,
+                },
+                {
+                    "name": "Metro Dir 1",
+                    "route": "RED",
+                    "stopid": "PF_A01_C",
+                    "direction_id": "1",
+                },
+                {
+                    "name": "Metro Any Dir",
+                    "route": "RED",
+                    "stopid": "PF_A01_C",
+                },
+            ],
+        },
+    )
+
+    dir0 = hass.states.get("sensor.metro_dir_0")
+    assert dir0 is not None
+    assert dir0.state == "3"
+    assert dir0.attributes["direction_id"] == 0
+    assert [
+        (d["trip_id"], d["direction_id"]) for d in dir0.attributes["departures"]
+    ] == [("d0", 0)]
+
+    dir1 = hass.states.get("sensor.metro_dir_1")
+    assert dir1 is not None
+    assert dir1.state == "5"
+    assert dir1.attributes["direction_id"] == 1
+    assert [
+        (d["trip_id"], d["direction_id"]) for d in dir1.attributes["departures"]
+    ] == [("d1", 1)]
+
+    any_dir = hass.states.get("sensor.metro_any_dir")
+    assert any_dir is not None
+    assert any_dir.state == "3"
+    assert "direction_id" not in any_dir.attributes
+    assert [
+        (d["trip_id"], d["direction_id"]) for d in any_dir.attributes["departures"]
+    ] == [("d0", 0), ("d1", 1), ("unset", None)]
+
+
+def test_direction_id_schema_validation() -> None:
+    """YAML direction_id only accepts 0, 1, or None."""
+    with pytest.raises(vol.Invalid):
+        PLATFORM_SCHEMA(
+            {
+                **YAML_CONFIG,
+                "departures": [{"stopid": "514", "direction_id": 2}],
+            }
+        )
+
+
+async def test_multi_carriage_occupancy_attributes(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """occupancy_percentage and per-car carriages are exposed on sensor and departures."""
+    trips = make_feed()
+    add_trip(trips, "t1", "RED", stops={"PF_A01_C": 4}, direction_id=0)
+    vehicles = make_feed()
+    add_vehicle(
+        vehicles,
+        "train-1",
+        trip_id="t1",
+        route_id="RED",
+        carriages=[
+            {
+                "id": "c1",
+                "label": "7001",
+                "carriage_sequence": 1,
+                "occupancy": "MANY_SEATS_AVAILABLE",
+                "occupancy_percentage": 30,
+            },
+            {
+                "id": "c2",
+                "label": "7002",
+                "carriage_sequence": 2,
+                "occupancy": "FEW_SEATS_AVAILABLE",
+                "occupancy_percentage": 70,
+            },
+        ],
+    )
+    aioclient_mock.get(TRIP_URL, content=trips.SerializeToString())
+    aioclient_mock.get(VEHICLE_URL, content=vehicles.SerializeToString())
+
+    await setup_yaml(
+        hass,
+        {
+            "platform": "gtfs_rt",
+            "trip_update_url": TRIP_URL,
+            "vehicle_position_url": VEHICLE_URL,
+            "departures": [
+                {
+                    "name": "Metro Red",
+                    "route": "RED",
+                    "stopid": "PF_A01_C",
+                    "direction_id": 0,
+                }
+            ],
+        },
+    )
+
+    state = hass.states.get("sensor.metro_red")
+    assert state is not None
+    expected_carriages = [
+        {
+            "id": "c1",
+            "label": "7001",
+            "carriage_sequence": 1,
+            "occupancy": "MANY_SEATS_AVAILABLE",
+            "occupancy_percentage": 30,
+        },
+        {
+            "id": "c2",
+            "label": "7002",
+            "carriage_sequence": 2,
+            "occupancy": "FEW_SEATS_AVAILABLE",
+            "occupancy_percentage": 70,
+        },
+    ]
+    assert state.attributes["Occupancy"] == "FEW_SEATS_AVAILABLE"
+    assert state.attributes["occupancy_percentage"] == 50
+    assert state.attributes["carriages"] == expected_carriages
+    dep = state.attributes["departures"][0]
+    assert dep["occupancy"] == "FEW_SEATS_AVAILABLE"
+    assert dep["occupancy_percentage"] == 50
+    assert dep["carriages"] == expected_carriages

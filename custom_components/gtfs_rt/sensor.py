@@ -34,17 +34,21 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    ATTR_CARRIAGES,
     ATTR_DEPARTURES,
+    ATTR_DIRECTION_ID,
     ATTR_DUE_AT,
     ATTR_DUE_IN,
     ATTR_NEXT_OCCUPANCY,
     ATTR_NEXT_UP,
     ATTR_NEXT_UP_DUE_IN,
     ATTR_OCCUPANCY,
+    ATTR_OCCUPANCY_PERCENTAGE,
     ATTR_ROUTE,
     ATTR_STOP_ID,
     CONF_APIKEY,
     CONF_DEPARTURES,
+    CONF_DIRECTION_ID,
     CONF_HEADERS,
     CONF_ROUTE,
     CONF_STOP_ID,
@@ -61,7 +65,7 @@ from .const import (
     TIME_STR_FORMAT,
 )
 from .coordinator import GtfsRtConfigEntry, GtfsRtCoordinator
-from .feed import Departure
+from .feed import CarriageOccupancy, Departure
 
 PARALLEL_UPDATES = 0
 
@@ -78,6 +82,9 @@ PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
                 vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
                 vol.Required(CONF_STOP_ID): cv.string,
                 vol.Optional(CONF_ROUTE): cv.string,
+                vol.Optional(CONF_DIRECTION_ID): vol.Maybe(
+                    vol.All(vol.Coerce(int), vol.In((0, 1)))
+                ),
                 vol.Optional(CONF_UNIQUE_ID): cv.string,
             }
         ],
@@ -111,6 +118,7 @@ async def async_setup_platform(
             coordinator,
             departure[CONF_STOP_ID],
             departure.get(CONF_ROUTE),
+            direction_id=departure.get(CONF_DIRECTION_ID),
             unique_id=departure.get(CONF_UNIQUE_ID),
             name=departure[CONF_NAME],
         )
@@ -133,6 +141,7 @@ async def async_setup_entry(
                     entry.runtime_data,
                     subentry.data[CONF_STOP_ID],
                     subentry.data.get(CONF_ROUTE),
+                    direction_id=subentry.data.get(CONF_DIRECTION_ID),
                     unique_id=subentry_id,
                     device_info=DeviceInfo(
                         identifiers={(DOMAIN, subentry_id)},
@@ -163,7 +172,7 @@ class GtfsRtDepartureSensor(CoordinatorEntity[GtfsRtCoordinator], SensorEntity):
     _attr_device_class = SensorDeviceClass.DURATION
     _attr_native_unit_of_measurement = UnitOfTime.MINUTES
     _attr_translation_key = "departure"
-    _unrecorded_attributes = frozenset({ATTR_DEPARTURES})
+    _unrecorded_attributes = frozenset({ATTR_DEPARTURES, ATTR_CARRIAGES})
 
     def __init__(
         self,
@@ -171,6 +180,7 @@ class GtfsRtDepartureSensor(CoordinatorEntity[GtfsRtCoordinator], SensorEntity):
         stop_id: str,
         route_id: str | None,
         *,
+        direction_id: int | None = None,
         unique_id: str | None,
         name: str | None = None,
         device_info: DeviceInfo | None = None,
@@ -179,6 +189,7 @@ class GtfsRtDepartureSensor(CoordinatorEntity[GtfsRtCoordinator], SensorEntity):
         super().__init__(coordinator)
         self._stop_id = stop_id
         self._route_id = route_id
+        self._direction_id = direction_id
         self._attr_unique_id = unique_id
         if device_info is None:
             # YAML entities keep their 0.1.0 name and icon so entity IDs and
@@ -226,10 +237,18 @@ class GtfsRtDepartureSensor(CoordinatorEntity[GtfsRtCoordinator], SensorEntity):
             ATTR_STOP_ID: self._stop_id,
             ATTR_ROUTE: self._route_id,
         }
+        if self._direction_id is not None:
+            attrs[ATTR_DIRECTION_ID] = self._direction_id
         if upcoming:
             first = upcoming[0]
             attrs[ATTR_DUE_AT] = _local_time(first.time)
             attrs[ATTR_OCCUPANCY] = first.occupancy
+            if first.occupancy_percentage is not None:
+                attrs[ATTR_OCCUPANCY_PERCENTAGE] = first.occupancy_percentage
+            if first.carriages:
+                attrs[ATTR_CARRIAGES] = [
+                    _carriage_dict(carriage) for carriage in first.carriages
+                ]
             if first.latitude is not None and first.longitude is not None:
                 attrs[ATTR_LATITUDE] = first.latitude
                 attrs[ATTR_LONGITUDE] = first.longitude
@@ -239,14 +258,7 @@ class GtfsRtDepartureSensor(CoordinatorEntity[GtfsRtCoordinator], SensorEntity):
             attrs[ATTR_NEXT_UP_DUE_IN] = _minutes_until(second.time, now)
             attrs[ATTR_NEXT_OCCUPANCY] = second.occupancy
         attrs[ATTR_DEPARTURES] = [
-            {
-                "route_id": departure.route_id,
-                "trip_id": departure.trip_id,
-                "vehicle_id": departure.vehicle_id,
-                "time": dt_util.as_local(departure.time).isoformat(),
-                "due_in": _minutes_until(departure.time, now),
-                "occupancy": departure.occupancy,
-            }
+            _departure_dict(departure, now)
             for departure in upcoming[:MAX_LISTED_DEPARTURES]
         ]
         self._attr_extra_state_attributes = attrs
@@ -257,7 +269,40 @@ class GtfsRtDepartureSensor(CoordinatorEntity[GtfsRtCoordinator], SensorEntity):
             for departure in self.coordinator.data.departures.get(self._stop_id, ())
             if departure.time > now
             and (self._route_id is None or departure.route_id == self._route_id)
+            and (
+                self._direction_id is None
+                or departure.direction_id == self._direction_id
+            )
         ]
+
+
+def _departure_dict(departure: Departure, now: datetime) -> dict[str, Any]:
+    item: dict[str, Any] = {
+        "route_id": departure.route_id,
+        "trip_id": departure.trip_id,
+        "vehicle_id": departure.vehicle_id,
+        "direction_id": departure.direction_id,
+        "time": dt_util.as_local(departure.time).isoformat(),
+        "due_in": _minutes_until(departure.time, now),
+        "occupancy": departure.occupancy,
+    }
+    if departure.occupancy_percentage is not None:
+        item["occupancy_percentage"] = departure.occupancy_percentage
+    if departure.carriages:
+        item["carriages"] = [
+            _carriage_dict(carriage) for carriage in departure.carriages
+        ]
+    return item
+
+
+def _carriage_dict(carriage: CarriageOccupancy) -> dict[str, Any]:
+    return {
+        "id": carriage.id,
+        "label": carriage.label,
+        "carriage_sequence": carriage.carriage_sequence,
+        "occupancy": carriage.occupancy,
+        "occupancy_percentage": carriage.occupancy_percentage,
+    }
 
 
 def _minutes_until(when: datetime, now: datetime) -> int:
