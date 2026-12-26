@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
 from google.transit import gtfs_realtime_pb2
@@ -37,12 +38,15 @@ def add_trip(
     *,
     stops: dict[str, float] | None = None,
     vehicle_id: str = "",
+    direction_id: int | None = None,
 ) -> gtfs_realtime_pb2.TripUpdate:
     """Add a trip update; `stops` maps stop IDs to arrival minutes after NOW."""
     trip_update = feed.entity.add(id=f"trip-{trip_id}").trip_update
     trip_update.trip.trip_id = trip_id
     if route_id:
         trip_update.trip.route_id = route_id
+    if direction_id is not None:
+        trip_update.trip.direction_id = direction_id
     if vehicle_id:
         trip_update.vehicle.id = vehicle_id
     for stop_id, minutes in (stops or {}).items():
@@ -56,8 +60,11 @@ def add_vehicle(
     *,
     trip_id: str = "",
     route_id: str = "",
+    direction_id: int | None = None,
     position: tuple[float, float] | None = None,
     occupancy: str | None = None,
+    occupancy_percentage: int | None = None,
+    carriages: list[dict[str, Any]] | None = None,
 ) -> gtfs_realtime_pb2.VehiclePosition:
     """Add a vehicle position."""
     vehicle = feed.entity.add(id=f"vehicle-{vehicle_id or trip_id}").vehicle
@@ -67,12 +74,32 @@ def add_vehicle(
         vehicle.trip.trip_id = trip_id
     if route_id:
         vehicle.trip.route_id = route_id
+    if direction_id is not None:
+        vehicle.trip.direction_id = direction_id
     if position:
         vehicle.position.latitude, vehicle.position.longitude = position
     if occupancy:
         vehicle.occupancy_status = (
             gtfs_realtime_pb2.VehiclePosition.OccupancyStatus.Value(occupancy)
         )
+    if occupancy_percentage is not None:
+        vehicle.occupancy_percentage = occupancy_percentage
+    for carriage_data in carriages or ():
+        carriage = vehicle.multi_carriage_details.add()
+        if "id" in carriage_data:
+            carriage.id = carriage_data["id"]
+        if "label" in carriage_data:
+            carriage.label = carriage_data["label"]
+        if "carriage_sequence" in carriage_data:
+            carriage.carriage_sequence = carriage_data["carriage_sequence"]
+        if "occupancy" in carriage_data:
+            carriage.occupancy_status = (
+                gtfs_realtime_pb2.VehiclePosition.OccupancyStatus.Value(
+                    carriage_data["occupancy"]
+                )
+            )
+        if "occupancy_percentage" in carriage_data:
+            carriage.occupancy_percentage = carriage_data["occupancy_percentage"]
     return vehicle
 
 

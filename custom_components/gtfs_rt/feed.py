@@ -30,6 +30,17 @@ _TripRelationship = gtfs_realtime_pb2.TripDescriptor.ScheduleRelationship
 _StopRelationship = gtfs_realtime_pb2.TripUpdate.StopTimeUpdate.ScheduleRelationship
 _OccupancyStatus = gtfs_realtime_pb2.VehiclePosition.OccupancyStatus
 
+# Crowding levels on a 0..5 linear scale, used to summarize multi-carriage data.
+_CROWDING_SCALE = {
+    "EMPTY": 0,
+    "MANY_SEATS_AVAILABLE": 1,
+    "FEW_SEATS_AVAILABLE": 2,
+    "STANDING_ROOM_ONLY": 3,
+    "CRUSHED_STANDING_ROOM_ONLY": 4,
+    "FULL": 5,
+}
+_CROWDING_BY_LEVEL = {level: name for name, level in _CROWDING_SCALE.items()}
+
 
 class FeedError(Exception):
     """Base class for feed errors."""
@@ -48,25 +59,42 @@ class InvalidFeedError(FeedError):
 
 
 @dataclass(frozen=True, slots=True)
+class CarriageOccupancy:
+    """Occupancy details for a single carriage/railcar of a vehicle."""
+
+    id: str | None = None
+    label: str | None = None
+    carriage_sequence: int | None = None
+    occupancy: str | None = None
+    occupancy_percentage: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Departure:
     """A predicted departure of one trip from one stop."""
 
     route_id: str
     trip_id: str
     time: datetime
+    direction_id: int | None = None
     vehicle_id: str | None = None
     latitude: float | None = None
     longitude: float | None = None
     occupancy: str | None = None
+    occupancy_percentage: int | None = None
+    carriages: tuple[CarriageOccupancy, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class _Vehicle:
     vehicle_id: str | None
     route_id: str
+    direction_id: int | None
     latitude: float | None
     longitude: float | None
     occupancy: str | None
+    occupancy_percentage: int | None
+    carriages: tuple[CarriageOccupancy, ...]
 
 
 async def async_fetch(
@@ -137,11 +165,16 @@ def build_departures(
             continue
 
         trip_vehicle = vehicles.for_trip(trip)
-        vehicle = vehicles.for_vehicle_id(trip_update.vehicle.id) or trip_vehicle
-        # route_id is optional when trip_id is set. Only a position reported for
-        # this same trip says which route it is; the vehicle may still be
-        # finishing a different trip.
+        vehicle = trip_vehicle or vehicles.for_vehicle_id(trip_update.vehicle.id)
+        # route_id and direction_id are optional when trip_id is set. Only a
+        # position reported for this same trip says which route/direction it is;
+        # the vehicle may still be finishing a different trip.
         route_id = trip.route_id or (trip_vehicle.route_id if trip_vehicle else "")
+        direction_id = (
+            int(trip.direction_id)
+            if trip.HasField("direction_id")
+            else (trip_vehicle.direction_id if trip_vehicle else None)
+        )
         vehicle_id = trip_update.vehicle.id or (vehicle.vehicle_id if vehicle else None)
 
         for update in trip_update.stop_time_update:
@@ -159,10 +192,15 @@ def build_departures(
                     route_id=route_id,
                     trip_id=trip.trip_id,
                     time=when,
+                    direction_id=direction_id,
                     vehicle_id=vehicle_id,
                     latitude=vehicle.latitude if vehicle else None,
                     longitude=vehicle.longitude if vehicle else None,
                     occupancy=vehicle.occupancy if vehicle else None,
+                    occupancy_percentage=(
+                        vehicle.occupancy_percentage if vehicle else None
+                    ),
+                    carriages=vehicle.carriages if vehicle else (),
                 )
             )
 
@@ -201,15 +239,33 @@ class _VehicleIndex:
 
     def _add(self, position: gtfs_realtime_pb2.VehiclePosition) -> None:
         has_fix = position.HasField("position")
-        occupancy = None
+        carriages = _parse_carriages(position)
+        occupancy: str | None = None
         if position.HasField("occupancy_status"):
             occupancy = _name(_OccupancyStatus, position.occupancy_status) or None
+        if occupancy in (None, "NO_DATA_AVAILABLE"):
+            aggregated = _aggregate_occupancy_status(carriages)
+            if aggregated is not None:
+                occupancy = aggregated
+        occupancy_percentage: int | None = None
+        if position.HasField("occupancy_percentage"):
+            occupancy_percentage = int(position.occupancy_percentage)
+        elif carriages:
+            occupancy_percentage = _aggregate_occupancy_percentage(carriages)
+        direction_id = (
+            int(position.trip.direction_id)
+            if position.trip.HasField("direction_id")
+            else None
+        )
         vehicle = _Vehicle(
             vehicle_id=position.vehicle.id or None,
             route_id=position.trip.route_id,
+            direction_id=direction_id,
             latitude=position.position.latitude if has_fix else None,
             longitude=position.position.longitude if has_fix else None,
             occupancy=occupancy,
+            occupancy_percentage=occupancy_percentage,
+            carriages=carriages,
         )
         if vehicle.vehicle_id:
             self._by_vehicle_id[vehicle.vehicle_id] = vehicle
@@ -229,6 +285,76 @@ class _VehicleIndex:
 
 def _trip_key(trip: gtfs_realtime_pb2.TripDescriptor) -> tuple[str, str, str]:
     return (trip.trip_id, trip.start_date, trip.start_time)
+
+
+def _parse_carriages(
+    position: gtfs_realtime_pb2.VehiclePosition,
+) -> tuple[CarriageOccupancy, ...]:
+    """Parse per-carriage occupancy details, sorted by sequence when provided."""
+    if not position.multi_carriage_details:
+        return ()
+    carriages = [
+        CarriageOccupancy(
+            id=carriage.id or None,
+            label=carriage.label or None,
+            carriage_sequence=(
+                int(carriage.carriage_sequence)
+                if carriage.HasField("carriage_sequence")
+                else None
+            ),
+            occupancy=(
+                _name(_OccupancyStatus, carriage.occupancy_status) or None
+                if carriage.HasField("occupancy_status")
+                else None
+            ),
+            occupancy_percentage=(
+                int(carriage.occupancy_percentage)
+                if carriage.HasField("occupancy_percentage")
+                and carriage.occupancy_percentage >= 0
+                else None
+            ),
+        )
+        for carriage in position.multi_carriage_details
+    ]
+    if any(carriage.carriage_sequence is not None for carriage in carriages):
+        carriages.sort(
+            key=lambda c: (
+                c.carriage_sequence is None,
+                c.carriage_sequence if c.carriage_sequence is not None else 0,
+            )
+        )
+    return tuple(carriages)
+
+
+def _aggregate_occupancy_status(
+    carriages: tuple[CarriageOccupancy, ...],
+) -> str | None:
+    """Summarize per-carriage occupancy into a single vehicle-level status."""
+    statuses = [
+        c.occupancy
+        for c in carriages
+        if c.occupancy is not None and c.occupancy != "NO_DATA_AVAILABLE"
+    ]
+    if not statuses:
+        return None
+    levels = [
+        _CROWDING_SCALE[status] for status in statuses if status in _CROWDING_SCALE
+    ]
+    if levels:
+        return _CROWDING_BY_LEVEL[round(sum(levels) / len(levels))]
+    return statuses[0]
+
+
+def _aggregate_occupancy_percentage(
+    carriages: tuple[CarriageOccupancy, ...],
+) -> int | None:
+    """Average per-carriage occupancy percentages when available."""
+    percentages = [
+        c.occupancy_percentage for c in carriages if c.occupancy_percentage is not None
+    ]
+    if not percentages:
+        return None
+    return round(sum(percentages) / len(percentages))
 
 
 def to_datetime(timestamp: int) -> datetime | None:

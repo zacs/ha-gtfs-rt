@@ -21,6 +21,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
 from custom_components.gtfs_rt.const import (
+    CONF_DIRECTION_ID,
     CONF_HEADERS,
     CONF_ROUTE,
     CONF_STOP_ID,
@@ -349,15 +350,25 @@ async def start_departure_flow(
             {CONF_STOP_ID: "601", CONF_ROUTE: "100"},
         ),
         ({CONF_STOP_ID: "601", CONF_ROUTE: ""}, "Stop 601", {CONF_STOP_ID: "601"}),
+        (
+            {CONF_STOP_ID: "PF_A01_C", CONF_ROUTE: "RED", CONF_DIRECTION_ID: "0"},
+            "RED at PF_A01_C (dir 0)",
+            {CONF_STOP_ID: "PF_A01_C", CONF_ROUTE: "RED", CONF_DIRECTION_ID: 0},
+        ),
+        (
+            {CONF_STOP_ID: "PF_A01_C", CONF_DIRECTION_ID: "1"},
+            "Stop PF_A01_C (dir 1)",
+            {CONF_STOP_ID: "PF_A01_C", CONF_DIRECTION_ID: 1},
+        ),
     ],
 )
 async def test_add_departure(
     hass: HomeAssistant,
     mock_feeds: AiohttpClientMocker,
     config_entry: MockConfigEntry,
-    user_input: dict[str, str],
+    user_input: dict[str, Any],
     title: str,
-    data: dict[str, str],
+    data: dict[str, Any],
 ) -> None:
     """Adding a departure creates a subentry and its sensor."""
     config_entry.add_to_hass(hass)
@@ -479,3 +490,49 @@ async def test_reconfigure_departure_default_name_follows_values(
     )
 
     assert config_entry.subentries[subentry_id].title == "200 at 601"
+
+
+async def test_add_and_reconfigure_departure_both_directions(
+    hass: HomeAssistant,
+    mock_feeds: AiohttpClientMocker,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Both directions of a center-platform stop can coexist and be reconfigured."""
+    config_entry.add_to_hass(hass)
+
+    for direction in ("0", "1"):
+        result = await start_departure_flow(hass, config_entry)
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"],
+            {CONF_STOP_ID: "PF_A01_C", CONF_ROUTE: "RED", CONF_DIRECTION_ID: direction},
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+
+    # Duplicate direction on the same stop and route is rejected.
+    result = await start_departure_flow(hass, config_entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_STOP_ID: "PF_A01_C", CONF_ROUTE: "RED", CONF_DIRECTION_ID: "0"},
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+    # Reconfiguring pre-fills direction_id as a string for the selector.
+    subentry_id = next(
+        s.subentry_id
+        for s in config_entry.subentries.values()
+        if s.unique_id == "RED|PF_A01_C|0"
+    )
+    result = await start_departure_flow(
+        hass, config_entry, SOURCE_RECONFIGURE, subentry_id=subentry_id
+    )
+    assert suggested_values(result)[CONF_DIRECTION_ID] == "0"
+    assert CONF_NAME not in suggested_values(result)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_STOP_ID: "PF_A01_C", CONF_ROUTE: "RED"},
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert config_entry.subentries[subentry_id].title == "RED at PF_A01_C"
+    assert CONF_DIRECTION_ID not in config_entry.subentries[subentry_id].data
