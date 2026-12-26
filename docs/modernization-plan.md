@@ -164,8 +164,9 @@ stale-devices ✅ (HA removes a subentry's device and entities when it's deleted
   `schedule.py` streams the zip and keeps only the configured stops, so memory
   use stays small whatever the agency's size. Human-readable stop and route
   names are still out of scope.
-* **Service alerts** (#21). Different message type with different UX
-  (event/binary sensor). A good follow-up.
+* **Service alerts** (#21). *Added after 1.0.0* as an opt-in `service_alert_url`
+  and an `alerts` attribute. Separate entities (event/binary sensor) can be built
+  from it with a template, so they are still out of scope.
 * **YAML auto-import / deprecation.** Keeping YAML costs ~40 lines because it
   shares the coordinator and entity. Revisit only if maintaining it becomes a
   burden. Then use an import flow + repair issue.

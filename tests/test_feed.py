@@ -23,9 +23,9 @@ from custom_components.gtfs_rt.feed import (
     FeedAuthError,
     FeedFetchError,
     InvalidFeedError,
-    _name,
     async_fetch,
     build_departures,
+    enum_name,
     parse_feed,
 )
 
@@ -459,8 +459,8 @@ def test_multi_carriage_non_scale_status_and_no_data_fallback() -> None:
 
 def test_unknown_enum_values_have_no_name() -> None:
     """Enum values newer than the bindings never match a skip rule."""
-    assert _name(TripDescriptor.ScheduleRelationship, 999) == ""
-    assert _name(TripDescriptor.ScheduleRelationship, 3) == "CANCELED"
+    assert enum_name(TripDescriptor.ScheduleRelationship, 999) == ""
+    assert enum_name(TripDescriptor.ScheduleRelationship, 3) == "CANCELED"
 
 
 def test_parse_protobuf() -> None:

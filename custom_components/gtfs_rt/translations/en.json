@@ -17,6 +17,7 @@
         "data": {
           "headers": "HTTP headers",
           "name": "Name",
+          "service_alert_url": "Service alerts URL",
           "static_gtfs_url": "Static GTFS URL",
           "trip_update_url": "Trip updates URL",
           "vehicle_position_url": "Vehicle positions URL"
@@ -24,7 +25,8 @@
         "data_description": {
           "headers": "Optional headers sent with every request, for agencies that require an API key header. For example `x-api-key: YOUR_KEY`.",
           "name": "Optional. Defaults to the feed's host name.",
-          "static_gtfs_url": "Optional. The agency's static GTFS schedule (a ZIP file). Only needed if the realtime feed publishes delays without times, or leaves out routes or directions.",
+          "service_alert_url": "Optional GTFS-realtime Alerts feed. Alerts for a departure's stop or route are added to its sensor.",
+          "static_gtfs_url": "Optional. The agency's static GTFS schedule (a ZIP file). Only needed if the realtime feed publishes delays without times or leaves out routes or directions, or if alerts name stations instead of platforms.",
           "trip_update_url": "The agency's GTFS-realtime TripUpdates feed. An API key passed as a query parameter can be included in the URL.",
           "vehicle_position_url": "Optional GTFS-realtime VehiclePositions feed, used for vehicle location and occupancy."
         },
@@ -35,6 +37,7 @@
         "data": {
           "headers": "HTTP headers",
           "name": "Name",
+          "service_alert_url": "Service alerts URL",
           "static_gtfs_url": "Static GTFS URL",
           "trip_update_url": "Trip updates URL",
           "vehicle_position_url": "Vehicle positions URL"
@@ -42,7 +45,8 @@
         "data_description": {
           "headers": "Optional headers sent with every request, for agencies that require an API key header. For example `x-api-key: YOUR_KEY`.",
           "name": "Optional. Defaults to the feed's host name.",
-          "static_gtfs_url": "Optional. The agency's static GTFS schedule (a ZIP file). Only needed if the realtime feed publishes delays without times, or leaves out routes or directions.",
+          "service_alert_url": "Optional GTFS-realtime Alerts feed. Alerts for a departure's stop or route are added to its sensor.",
+          "static_gtfs_url": "Optional. The agency's static GTFS schedule (a ZIP file). Only needed if the realtime feed publishes delays without times or leaves out routes or directions, or if alerts name stations instead of platforms.",
           "trip_update_url": "The agency's GTFS-realtime TripUpdates feed. An API key passed as a query parameter can be included in the URL.",
           "vehicle_position_url": "Optional GTFS-realtime VehiclePositions feed, used for vehicle location and occupancy."
         },

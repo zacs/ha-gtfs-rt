@@ -34,6 +34,7 @@ from .const import (
     CONF_DIRECTION_ID,
     CONF_HEADERS,
     CONF_ROUTE,
+    CONF_SERVICE_ALERT_URL,
     CONF_STATIC_GTFS_URL,
     CONF_STOP_ID,
     CONF_TRIP_UPDATE_URL,
@@ -57,11 +58,18 @@ _DIRECTION_SELECTOR = SelectSelector(
     SelectSelectorConfig(options=["0", "1"], mode=SelectSelectorMode.DROPDOWN)
 )
 
+_OPTIONAL_URLS = (
+    CONF_VEHICLE_POSITION_URL,
+    CONF_SERVICE_ALERT_URL,
+    CONF_STATIC_GTFS_URL,
+)
+
 FEED_SCHEMA = vol.Schema(
     {
         vol.Optional(CONF_NAME): TextSelector(),
         vol.Required(CONF_TRIP_UPDATE_URL): _URL_SELECTOR,
         vol.Optional(CONF_VEHICLE_POSITION_URL): _URL_SELECTOR,
+        vol.Optional(CONF_SERVICE_ALERT_URL): _URL_SELECTOR,
         vol.Optional(CONF_STATIC_GTFS_URL): _URL_SELECTOR,
         vol.Optional(CONF_HEADERS): ObjectSelector(),
     }
@@ -228,14 +236,14 @@ async def _async_validate_feed(
         CONF_TRIP_UPDATE_URL: user_input[CONF_TRIP_UPDATE_URL].strip(),
         CONF_HEADERS: {str(key): str(value) for key, value in headers.items()},
     }
-    for key in (CONF_VEHICLE_POSITION_URL, CONF_STATIC_GTFS_URL):
+    for key in _OPTIONAL_URLS:
         if url := (user_input.get(key) or "").strip():
             data[key] = url
 
     errors: dict[str, str] = {}
     placeholders: dict[str, str] = {}
     session = async_get_clientsession(hass)
-    for key in (CONF_TRIP_UPDATE_URL, CONF_VEHICLE_POSITION_URL, CONF_STATIC_GTFS_URL):
+    for key in (CONF_TRIP_UPDATE_URL, *_OPTIONAL_URLS):
         if key not in data:
             continue
         try:

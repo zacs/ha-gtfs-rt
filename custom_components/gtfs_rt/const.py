@@ -6,6 +6,7 @@ DOMAIN = "gtfs_rt"
 
 CONF_TRIP_UPDATE_URL = "trip_update_url"
 CONF_VEHICLE_POSITION_URL = "vehicle_position_url"
+CONF_SERVICE_ALERT_URL = "service_alert_url"
 CONF_STATIC_GTFS_URL = "static_gtfs_url"
 CONF_HEADERS = "headers"
 # Legacy YAML shortcuts for a single auth header.
@@ -43,3 +44,4 @@ ATTR_DEPARTURES = "departures"
 ATTR_DIRECTION_ID = "direction_id"
 ATTR_OCCUPANCY_PERCENTAGE = "occupancy_percentage"
 ATTR_CARRIAGES = "carriages"
+ATTR_ALERTS = "alerts"

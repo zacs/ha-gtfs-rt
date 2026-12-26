@@ -33,7 +33,9 @@ from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
+from .alerts import matching_alerts
 from .const import (
+    ATTR_ALERTS,
     ATTR_CARRIAGES,
     ATTR_DEPARTURES,
     ATTR_DIRECTION_ID,
@@ -51,6 +53,7 @@ from .const import (
     CONF_DIRECTION_ID,
     CONF_HEADERS,
     CONF_ROUTE,
+    CONF_SERVICE_ALERT_URL,
     CONF_STATIC_GTFS_URL,
     CONF_STOP_ID,
     CONF_TRIP_UPDATE_URL,
@@ -78,6 +81,7 @@ PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
         vol.Exclusive(CONF_APIKEY, "headers"): cv.string,
         vol.Exclusive(CONF_HEADERS, "headers"): {cv.string: cv.string},
         vol.Optional(CONF_VEHICLE_POSITION_URL): cv.string,
+        vol.Optional(CONF_SERVICE_ALERT_URL): cv.string,
         vol.Optional(CONF_STATIC_GTFS_URL): cv.string,
         vol.Optional(CONF_DEPARTURES, default=[]): [
             {
@@ -106,6 +110,7 @@ async def async_setup_platform(
         None,
         trip_update_url=config[CONF_TRIP_UPDATE_URL],
         vehicle_position_url=config.get(CONF_VEHICLE_POSITION_URL),
+        service_alert_url=config.get(CONF_SERVICE_ALERT_URL),
         static_gtfs_url=config.get(CONF_STATIC_GTFS_URL),
         stop_ids=[departure[CONF_STOP_ID] for departure in config[CONF_DEPARTURES]],
         headers=_yaml_headers(config),
@@ -176,7 +181,7 @@ class GtfsRtDepartureSensor(CoordinatorEntity[GtfsRtCoordinator], SensorEntity):
     _attr_device_class = SensorDeviceClass.DURATION
     _attr_native_unit_of_measurement = UnitOfTime.MINUTES
     _attr_translation_key = "departure"
-    _unrecorded_attributes = frozenset({ATTR_DEPARTURES, ATTR_CARRIAGES})
+    _unrecorded_attributes = frozenset({ATTR_ALERTS, ATTR_CARRIAGES, ATTR_DEPARTURES})
 
     def __init__(
         self,
@@ -265,7 +270,32 @@ class GtfsRtDepartureSensor(CoordinatorEntity[GtfsRtCoordinator], SensorEntity):
             _departure_dict(departure, now)
             for departure in upcoming[:MAX_LISTED_DEPARTURES]
         ]
+        if self.coordinator.service_alert_url:
+            attrs[ATTR_ALERTS] = self._alerts(upcoming)
         self._attr_extra_state_attributes = attrs
+
+    def _alerts(self, upcoming: list[Departure]) -> list[dict[str, Any]] | None:
+        """Return the alerts for this departure, or None if they can't be loaded."""
+        if self.coordinator.data.alerts is None:
+            return None
+        return [
+            {
+                "header": alert.header,
+                "description": alert.description,
+                "url": alert.url,
+                "cause": alert.cause,
+                "effect": alert.effect,
+                "until": alert.until and dt_util.as_local(alert.until).isoformat(),
+            }
+            for alert in matching_alerts(
+                self.coordinator.data.alerts,
+                stop_id=self._stop_id,
+                route_id=self._route_id,
+                direction_id=self._direction_id,
+                departures=upcoming,
+                schedule=self.coordinator.schedule,
+            )
+        ]
 
     def _upcoming(self, now: datetime) -> list[Departure]:
         return [

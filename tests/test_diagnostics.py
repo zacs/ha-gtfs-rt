@@ -18,9 +18,11 @@ from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
 from .common import (
+    ALERT_URL,
     SCHEDULE_URL,
     TRIP_URL,
     VEHICLE_URL,
+    add_alert,
     add_trip,
     at,
     make_feed,
@@ -37,10 +39,18 @@ async def test_diagnostics(
 ) -> None:
     """Diagnostics help match IDs and never leak credentials."""
     mock_feeds.get(SCHEDULE_URL, content=make_schedule())
+    alerts = make_feed()
+    add_alert(alerts, "Detour", {"route_id": "100"})
+    mock_feeds.get(ALERT_URL, content=alerts.SerializeToString())
     assert await async_setup_component(hass, "diagnostics", {})
     config_entry.add_to_hass(hass)
     hass.config_entries.async_update_entry(
-        config_entry, data={**config_entry.data, "static_gtfs_url": SCHEDULE_URL}
+        config_entry,
+        data={
+            **config_entry.data,
+            "static_gtfs_url": SCHEDULE_URL,
+            "service_alert_url": ALERT_URL,
+        },
     )
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -53,11 +63,14 @@ async def test_diagnostics(
     assert diagnostics["feed"] == {
         "trip_update_url": "https://transit.example.com/**REDACTED**",
         "vehicle_position_url": "https://transit.example.com/**REDACTED**",
+        "service_alert_url": "https://transit.example.com/**REDACTED**",
         "static_gtfs_url": "https://files.example.org/**REDACTED**",
         "headers": {"x-api-key": "**REDACTED**"},
         "last_update_success": True,
         "last_exception": None,
         "vehicle_feed_error": None,
+        "alert_feed_error": None,
+        "active_alerts": 1,
         "schedule_error": None,
         "scheduled_trips_at_stops": 0,
         "feed_timestamp": "2026-01-15T17:00:00+00:00",
