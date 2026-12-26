@@ -153,7 +153,7 @@ async def test_state_and_attributes(hass: HomeAssistant) -> None:
                 "route_id": "100",
                 "trip_id": "t1",
                 "vehicle_id": "bus-1",
-                "direction_id": None,
+                "direction_id": 0,
                 "time": "2026-01-15T12:05:00-05:00",
                 "due_in": 5,
                 "occupancy": "MANY_SEATS_AVAILABLE",

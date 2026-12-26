@@ -88,6 +88,7 @@ class Departure:
 @dataclass(frozen=True, slots=True)
 class _Vehicle:
     vehicle_id: str | None
+    trip_id: str
     route_id: str
     direction_id: int | None
     latitude: float | None
@@ -164,8 +165,14 @@ def build_departures(
         if _name(_TripRelationship, trip.schedule_relationship) in _SKIPPED_TRIPS:
             continue
 
-        trip_vehicle = vehicles.for_trip(trip)
-        vehicle = trip_vehicle or vehicles.for_vehicle_id(trip_update.vehicle.id)
+        # The named vehicle wins only if it is on this trip: it may still be
+        # finishing another one, or several vehicles may share this trip_id.
+        named_vehicle = vehicles.for_vehicle_id(trip_update.vehicle.id)
+        if named_vehicle and trip.trip_id and named_vehicle.trip_id == trip.trip_id:
+            trip_vehicle: _Vehicle | None = named_vehicle
+        else:
+            trip_vehicle = vehicles.for_trip(trip)
+        vehicle = trip_vehicle or named_vehicle
         # route_id and direction_id are optional when trip_id is set. Only a
         # position reported for this same trip says which route/direction it is;
         # the vehicle may still be finishing a different trip.
@@ -259,6 +266,7 @@ class _VehicleIndex:
         )
         vehicle = _Vehicle(
             vehicle_id=position.vehicle.id or None,
+            trip_id=position.trip.trip_id,
             route_id=position.trip.route_id,
             direction_id=direction_id,
             latitude=position.position.latitude if has_fix else None,

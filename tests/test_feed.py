@@ -321,6 +321,23 @@ def test_vehicle_matching_prefers_trip_id_over_vehicle_id() -> None:
     assert departure.occupancy_percentage == 65
 
 
+def test_vehicles_sharing_a_trip_are_matched_by_vehicle_id() -> None:
+    """Without start times, the vehicle ID tells apart vehicles on one trip_id."""
+    trips = make_feed()
+    add_trip(trips, "f", stops={"A": 5}, vehicle_id="bus-1")
+    add_trip(trips, "f", stops={"A": 10}, vehicle_id="bus-2")
+    vehicles = make_feed()
+    add_vehicle(vehicles, "bus-1", trip_id="f", route_id="100", occupancy="EMPTY")
+    add_vehicle(vehicles, "bus-2", trip_id="f", route_id="100", occupancy="FULL")
+
+    departures = build_departures(trips, vehicles, NOW)["A"]
+
+    assert [(d.vehicle_id, d.occupancy, d.route_id) for d in departures] == [
+        ("bus-1", "EMPTY", "100"),
+        ("bus-2", "FULL", "100"),
+    ]
+
+
 def test_occupancy_percentage_from_vehicle_position() -> None:
     """Vehicle-level occupancy_percentage is preserved on the departure."""
     trips = make_feed()

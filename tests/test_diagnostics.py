@@ -55,6 +55,7 @@ async def test_diagnostics(
             "direction_id": None,
             "departures_at_stop": 3,
             "routes_at_stop": ["100", "200"],
+            "directions_at_stop": [0],
         },
         {
             "title": "Downtown to airport",
@@ -63,6 +64,7 @@ async def test_diagnostics(
             "direction_id": None,
             "departures_at_stop": 3,
             "routes_at_stop": ["100", "200"],
+            "directions_at_stop": [0],
         },
     ]
 

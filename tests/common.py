@@ -110,7 +110,7 @@ def standard_feeds() -> tuple[bytes, bytes]:
     Only the 5-minute bus reports a position and occupancy.
     """
     trips = make_feed()
-    add_trip(trips, "t1", "100", stops={"514": 5}, vehicle_id="bus-1")
+    add_trip(trips, "t1", "100", stops={"514": 5}, vehicle_id="bus-1", direction_id=0)
     add_trip(trips, "t2", "100", stops={"514": 12})
     add_trip(trips, "t3", "200", stops={"514": 3})
     vehicles = make_feed()
