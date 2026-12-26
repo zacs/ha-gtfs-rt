@@ -209,7 +209,9 @@ creates new entities, named after each departure.
 ## Development
 
 ```bash
-pip install -r requirements_test.txt ruff mypy
+pip install -r requirements_test.txt
+# Use the dependency versions Home Assistant itself ships with
+pip install -r requirements_test.txt -c "$(python -c 'import homeassistant; print(homeassistant.__path__[0])')/package_constraints.txt"
 pytest --cov
 ruff check . && ruff format --check .
 mypy
