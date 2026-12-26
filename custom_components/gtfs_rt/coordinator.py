@@ -15,8 +15,10 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
+from .alerts import Alert, build_alerts
 from .const import (
     CONF_HEADERS,
+    CONF_SERVICE_ALERT_URL,
     CONF_STATIC_GTFS_URL,
     CONF_STOP_ID,
     CONF_TRIP_UPDATE_URL,
@@ -40,15 +42,20 @@ from .schedule import Schedule, async_download, load_schedule, schedule_headers
 
 _LOGGER = logging.getLogger(__name__)
 
+VEHICLE_POSITIONS = "Vehicle positions"
+SERVICE_ALERTS = "Service alerts"
+
 type GtfsRtConfigEntry = ConfigEntry[GtfsRtCoordinator]
 
 
 @dataclass(frozen=True, slots=True)
 class GtfsRtData:
-    """Upcoming departures from the latest successful poll."""
+    """Upcoming departures and active alerts from the latest successful poll."""
 
     departures: dict[str, list[Departure]]
     feed_timestamp: datetime | None
+    # None if there is no alerts feed, or it couldn't be loaded.
+    alerts: list[Alert] | None = None
 
 
 class GtfsRtCoordinator(DataUpdateCoordinator[GtfsRtData]):
@@ -63,6 +70,7 @@ class GtfsRtCoordinator(DataUpdateCoordinator[GtfsRtData]):
         *,
         trip_update_url: str,
         vehicle_position_url: str | None = None,
+        service_alert_url: str | None = None,
         static_gtfs_url: str | None = None,
         stop_ids: Collection[str] = (),
         headers: Mapping[str, str] | None = None,
@@ -78,11 +86,13 @@ class GtfsRtCoordinator(DataUpdateCoordinator[GtfsRtData]):
         )
         self.trip_update_url = trip_update_url
         self.vehicle_position_url = vehicle_position_url
+        self.service_alert_url = service_alert_url
         self.static_gtfs_url = static_gtfs_url
         self._stop_ids = frozenset(stop_ids)
         self._headers = dict(headers or {})
         self._session = async_get_clientsession(hass)
-        self.vehicle_feed_error: str | None = None
+        # Problems with the feeds that only enrich departures, by feed name.
+        self.optional_feed_errors: dict[str, str] = {}
         self.schedule: Schedule | None = None
         self.schedule_error: str | None = None
         self._schedule_due = dt_util.utcnow()
@@ -99,6 +109,7 @@ class GtfsRtCoordinator(DataUpdateCoordinator[GtfsRtData]):
             entry,
             trip_update_url=entry.data[CONF_TRIP_UPDATE_URL],
             vehicle_position_url=entry.data.get(CONF_VEHICLE_POSITION_URL),
+            service_alert_url=entry.data.get(CONF_SERVICE_ALERT_URL),
             static_gtfs_url=entry.data.get(CONF_STATIC_GTFS_URL),
             stop_ids=[
                 subentry.data[CONF_STOP_ID]
@@ -119,31 +130,47 @@ class GtfsRtCoordinator(DataUpdateCoordinator[GtfsRtData]):
         except FeedError as err:
             raise UpdateFailed(f"Error loading trip updates feed: {err}") from err
 
-        vehicle_feed = None
-        if self.vehicle_position_url:
-            # Vehicle positions only enrich departures; never fail the update over them.
-            try:
-                vehicle_feed = await self._async_load(self.vehicle_position_url)
-            except FeedError as err:
-                if self.vehicle_feed_error is None:
-                    _LOGGER.warning(
-                        "Vehicle positions feed unavailable, continuing without it: %s",
-                        err,
-                    )
-                self.vehicle_feed_error = str(err)
-            else:
-                if self.vehicle_feed_error is not None:
-                    _LOGGER.info("Vehicle positions feed is available again")
-                self.vehicle_feed_error = None
+        vehicle_feed = await self._async_load_optional(
+            VEHICLE_POSITIONS, self.vehicle_position_url
+        )
+        alert_feed = await self._async_load_optional(
+            SERVICE_ALERTS, self.service_alert_url
+        )
 
         self._async_refresh_schedule_if_due()
         departures = await self.hass.async_add_executor_job(
             build_departures, trip_feed, vehicle_feed, dt_util.utcnow(), self.schedule
         )
+        alerts = None
+        if alert_feed is not None:
+            alerts = build_alerts(
+                alert_feed, dt_util.utcnow(), self.hass.config.language
+            )
         feed_timestamp = None
         if trip_feed.header.HasField("timestamp"):
             feed_timestamp = to_datetime(trip_feed.header.timestamp)
-        return GtfsRtData(departures=departures, feed_timestamp=feed_timestamp)
+        return GtfsRtData(
+            departures=departures, feed_timestamp=feed_timestamp, alerts=alerts
+        )
+
+    async def _async_load_optional(
+        self, name: str, url: str | None
+    ) -> gtfs_realtime_pb2.FeedMessage | None:
+        """Load a feed that only enriches departures; never fail the update over it."""
+        if not url:
+            return None
+        try:
+            feed = await self._async_load(url)
+        except FeedError as err:
+            if name not in self.optional_feed_errors:
+                _LOGGER.warning(
+                    "%s feed unavailable, continuing without it: %s", name, err
+                )
+            self.optional_feed_errors[name] = str(err)
+            return None
+        if self.optional_feed_errors.pop(name, None) is not None:
+            _LOGGER.info("%s feed is available again", name)
+        return feed
 
     @callback
     def _async_refresh_schedule_if_due(self) -> None:

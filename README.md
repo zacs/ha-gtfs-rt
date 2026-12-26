@@ -9,6 +9,7 @@ it) where the vehicle is and how full it is.
 * One sensor per stop, optionally limited to one route or direction.
 * Vehicle location on the map and occupancy, from an optional vehicle positions feed.
 * Works with any header- or URL-based API key, and with protobuf or JSON feeds.
+* Service alerts for your stop and route, from an optional alerts feed.
 * Can use the agency's static schedule for feeds that only publish delays.
 
 Requires Home Assistant 2025.6 or newer.
@@ -33,7 +34,7 @@ Copy `custom_components/gtfs_rt` into `<config>/custom_components/` (create the
 
 1. **Settings → Devices & services → Add integration → GTFS-Realtime.**
 2. Enter the agency's **trip updates URL**. Optionally add a **vehicle
-   positions URL** and any **HTTP headers** the agency requires, for example:
+   positions URL**, a **service alerts URL** and any **HTTP headers** the agency requires, for example:
    ```text
    x-api-key: YOUR_KEY
    ```
@@ -133,8 +134,9 @@ sensor:
 | --- | --- | --- |
 | `trip_update_url` | yes | The GTFS-realtime TripUpdates feed. |
 | `vehicle_position_url` | no | The GTFS-realtime VehiclePositions feed, used for location and occupancy. |
+| `service_alert_url` | no | The GTFS-realtime Alerts feed, for [service alerts](#service-alerts). |
 | `static_gtfs_url` | no | The agency's static GTFS schedule (a ZIP file), for [feeds that only publish delays](#feeds-that-only-publish-delays). |
-| `headers` | no | HTTP headers sent to both feeds, e.g. an API key header. |
+| `headers` | no | HTTP headers sent to all realtime feeds, e.g. an API key header. |
 | `api_key` / `apikey` / `x_api_key` | no | Shortcuts for an `Authorization`, `apikey` or `x-api-key` header. Use at most one of these or `headers`. |
 | `departures` | yes | The stops to track. |
 | `departures[].stopid` | yes | The stop's `stop_id`. |
@@ -163,6 +165,7 @@ nothing is scheduled. Attributes:
 | `direction_id` | The configured direction, if set. |
 | `latitude`, `longitude` | Position of the next vehicle, if published. Shows the sensor on the map. |
 | `Next bus`, `Next bus due in`, `Next bus occupancy` | The same for the departure after that. |
+| `alerts` | [Service alerts](#service-alerts), if an alerts URL is set. |
 | `departures` | Up to 10 upcoming departures, each with `route_id`, `trip_id`, `vehicle_id`, `direction_id`, `time`, `due_in` and `occupancy`, plus `occupancy_percentage` and `carriages` if published. Not recorded in history. |
 
 Arrival times are used when the feed publishes them, otherwise departure times.
@@ -170,6 +173,33 @@ Canceled trips and skipped stops are left out.
 
 Some agencies publish crowding only per car. `Occupancy` and
 `occupancy_percentage` are then the average over the cars.
+
+## Service alerts
+
+With a **service alerts URL** (`service_alert_url` in YAML), each sensor gets an
+`alerts` attribute: a list of the alerts that are active now for its stop, route,
+direction or upcoming trips, or for the whole agency. It is empty when there are
+none and `null` when the alerts feed can't be loaded. It isn't recorded in
+history.
+
+Each alert has a `header`, `description`, `url`, `cause`, `effect` (for example
+`DETOUR` or `SIGNIFICANT_DELAYS`) and `until`. Any of them can be `null`. Texts
+are in Home Assistant's language if the agency provides it. For example, in a
+Markdown card:
+
+```yaml
+type: markdown
+content: >
+  {% for alert in state_attr('sensor.brooklyn_f', 'alerts') or [] %}
+  - {{ alert.header }}
+  {% endfor %}
+```
+
+Some agencies, such as NYC's subway, publish alerts for whole stations, while
+departures use the stop IDs of platforms. Add the **static GTFS URL** as well to
+match them. For the subway that is
+`https://rrgtfsfeeds.s3.amazonaws.com/gtfs_subway.zip`, and the alerts are at
+`https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/camsys%2Fsubway-alerts`.
 
 ## Feeds that only publish delays
 

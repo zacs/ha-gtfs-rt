@@ -183,7 +183,7 @@ def build_departures(
             continue
         trip_update = entity.trip_update
         trip = trip_update.trip
-        if _name(_TripRelationship, trip.schedule_relationship) in _SKIPPED_TRIPS:
+        if enum_name(_TripRelationship, trip.schedule_relationship) in _SKIPPED_TRIPS:
             continue
 
         # The named vehicle wins only if it is on this trip: it may still be
@@ -258,7 +258,7 @@ def _scheduled_times(
     # Added and duplicated trips don't run at their scheduled times.
     if (
         scheduled is None
-        or _name(_TripRelationship, trip.schedule_relationship) != "SCHEDULED"
+        or enum_name(_TripRelationship, trip.schedule_relationship) != "SCHEDULED"
     ):
         return
     now_ts = now.timestamp()
@@ -318,7 +318,7 @@ def _delays_at(
             or earlier.stop_sequence >= stop.sequence
         ):
             continue
-        relationship = _name(_StopRelationship, earlier.schedule_relationship)
+        relationship = enum_name(_StopRelationship, earlier.schedule_relationship)
         if relationship == "NO_DATA":
             delay = None
         elif relationship != "SKIPPED":
@@ -336,7 +336,7 @@ def _delays_at(
 
 
 def _is_skipped(update: gtfs_realtime_pb2.TripUpdate.StopTimeUpdate) -> bool:
-    return _name(_StopRelationship, update.schedule_relationship) in _SKIPPED_STOPS
+    return enum_name(_StopRelationship, update.schedule_relationship) in _SKIPPED_STOPS
 
 
 def _has_time(update: gtfs_realtime_pb2.TripUpdate.StopTimeUpdate) -> bool:
@@ -376,7 +376,7 @@ class _VehicleIndex:
         carriages = _parse_carriages(position)
         occupancy: str | None = None
         if position.HasField("occupancy_status"):
-            occupancy = _name(_OccupancyStatus, position.occupancy_status) or None
+            occupancy = enum_name(_OccupancyStatus, position.occupancy_status) or None
         if occupancy in (None, "NO_DATA_AVAILABLE"):
             aggregated = _aggregate_occupancy_status(carriages)
             if aggregated is not None:
@@ -438,7 +438,7 @@ def _parse_carriages(
                 else None
             ),
             occupancy=(
-                _name(_OccupancyStatus, carriage.occupancy_status) or None
+                enum_name(_OccupancyStatus, carriage.occupancy_status) or None
                 if carriage.HasField("occupancy_status")
                 else None
             ),
@@ -500,7 +500,7 @@ def to_datetime(timestamp: int) -> datetime | None:
         return None
 
 
-def _name(enum: Any, value: int) -> str:
+def enum_name(enum: Any, value: int) -> str:
     """Return the name of an enum value, or an empty string if it is unknown."""
     try:
         return str(enum.Name(value))

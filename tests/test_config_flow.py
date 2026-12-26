@@ -24,6 +24,7 @@ from custom_components.gtfs_rt.const import (
     CONF_DIRECTION_ID,
     CONF_HEADERS,
     CONF_ROUTE,
+    CONF_SERVICE_ALERT_URL,
     CONF_STATIC_GTFS_URL,
     CONF_STOP_ID,
     CONF_TRIP_UPDATE_URL,
@@ -33,7 +34,15 @@ from custom_components.gtfs_rt.const import (
 )
 from custom_components.gtfs_rt.feed import ACCEPT
 
-from .common import SCHEDULE_URL, TRIP_URL, VEHICLE_URL, make_schedule, standard_feeds
+from .common import (
+    ALERT_URL,
+    SCHEDULE_URL,
+    TRIP_URL,
+    VEHICLE_URL,
+    make_feed,
+    make_schedule,
+    standard_feeds,
+)
 
 USER_INPUT = {
     CONF_NAME: "Example Transit",
@@ -97,6 +106,30 @@ async def test_user_flow_minimal(
     assert result["title"] == "transit.example.com"
     assert result["data"] == {CONF_TRIP_UPDATE_URL: TRIP_URL, CONF_HEADERS: {}}
     assert mock_feeds.call_count == 1
+
+
+async def test_user_flow_with_alerts(
+    hass: HomeAssistant, mock_feeds: AiohttpClientMocker
+) -> None:
+    """The alerts feed is checked like the other feeds."""
+    user_input = {CONF_TRIP_UPDATE_URL: TRIP_URL, CONF_SERVICE_ALERT_URL: ALERT_URL}
+    mock_feeds.get(ALERT_URL, content=b"<html>")
+    result = await start_user_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input
+    )
+    assert result["errors"] == {CONF_SERVICE_ALERT_URL: "invalid_feed"}
+
+    mock_feeds.clear_requests()
+    mock_feeds.get(TRIP_URL, content=standard_feeds()[0])
+    mock_feeds.get(ALERT_URL, content=make_feed().SerializeToString())
+    with patch("custom_components.gtfs_rt.async_setup_entry", return_value=True):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {**user_input, CONF_HEADERS: {}}
 
 
 async def test_user_flow_with_a_schedule(

@@ -54,6 +54,9 @@ class Schedule:
 
     timezone: ZoneInfo
     trips: Mapping[str, ScheduledTrip]
+    # The station each stop is a platform of, and the directions it is served in.
+    stations: Mapping[str, str]
+    directions: Mapping[str, frozenset[int]]
 
     def timestamp(self, seconds: int, start_date: str, now: datetime) -> float:
         """Return the POSIX time of a scheduled time on a trip's service day.
@@ -185,7 +188,27 @@ def _load(archive: zipfile.ZipFile, stop_ids: frozenset[str]) -> Schedule:
         )
         if trip_id in stops
     }
-    return Schedule(timezone=timezone, trips=trips)
+    directions: defaultdict[str, set[int]] = defaultdict(set)
+    for trip in trips.values():
+        if trip.direction_id is not None:
+            for stop in trip.stops:
+                directions[stop.stop_id].add(trip.direction_id)
+
+    stations = {}
+    if "stops.txt" in archive.namelist():
+        stations = {
+            stop_id: station
+            for stop_id, station in _rows(
+                archive, "stops.txt", "stop_id", "parent_station"
+            )
+            if station and stop_id in stop_ids
+        }
+    return Schedule(
+        timezone=timezone,
+        trips=trips,
+        stations=stations,
+        directions={stop_id: frozenset(ids) for stop_id, ids in directions.items()},
+    )
 
 
 def _rows(archive: zipfile.ZipFile, name: str, *columns: str) -> Iterator[list[str]]:

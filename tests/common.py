@@ -18,6 +18,7 @@ NOW = datetime(2026, 1, 15, 17, 0, tzinfo=UTC)
 
 TRIP_URL = "https://transit.example.com/trip-updates.pb?key=SECRET"
 VEHICLE_URL = "https://transit.example.com/vehicle-positions.pb?key=SECRET"
+ALERT_URL = "https://transit.example.com/alerts.pb?key=SECRET"
 SCHEDULE_URL = "https://files.example.org/gtfs.zip?key=SECRET"
 
 
@@ -163,3 +164,14 @@ def make_schedule(**files: str) -> bytes:
         for name, content in contents.items():
             archive.writestr(f"{name}.txt", content)
     return buffer.getvalue()
+
+
+def add_alert(
+    feed: gtfs_realtime_pb2.FeedMessage, header: str | None, informed: dict[str, Any]
+) -> gtfs_realtime_pb2.Alert:
+    """Add an alert with one informed entity."""
+    alert = feed.entity.add(id=f"alert-{len(feed.entity)}").alert
+    if header:
+        alert.header_text.translation.add(text=header)
+    alert.informed_entity.add(**informed)
+    return alert
