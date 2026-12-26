@@ -6,7 +6,7 @@ bus, train or ferry, the departures after it, and (when the agency publishes
 it) where the vehicle is and how full it is.
 
 * Set up from the UI, or keep using YAML.
-* One sensor per stop, optionally limited to one route.
+* One sensor per stop, optionally limited to one route or direction.
 * Vehicle location on the map and occupancy, from an optional vehicle positions feed.
 * Works with any header- or URL-based API key, and with protobuf or JSON feeds.
 
@@ -39,7 +39,7 @@ Copy `custom_components/gtfs_rt` into `<config>/custom_components/` (create the
    The feed is downloaded and checked before it is saved.
 3. On the integration's page, choose **Add departure** for each stop you want to
    track. Enter the **stop ID**, and optionally a **route ID** (leave it empty to
-   see the next departure of any route) and a **name**.
+   see the next departure of any route), a **direction ID** and a **name**.
 
 Each departure becomes a device with one sensor, so you can assign it to an
 area. To change a URL or rotate an API key, use **Reconfigure** on the feed;
@@ -136,6 +136,7 @@ sensor:
 | `departures` | yes | The stops to track. |
 | `departures[].stopid` | yes | The stop's `stop_id`. |
 | `departures[].route` | no | The route's `route_id`. Leave it out to show any route. |
+| `departures[].direction_id` | no | `0` or `1`: only show departures in that GTFS direction. For stops served in both directions; see [below](#finding-feeds-stop-ids-and-route-ids). |
 | `departures[].name` | no | Sensor name. Defaults to `Next Bus`. |
 | `departures[].unique_id` | no | Lets you rename the sensor and assign it to an area from the UI. |
 | `scan_interval` | no | Seconds between updates. Values below the default of 60 are ignored. |
@@ -154,12 +155,18 @@ nothing is scheduled. Attributes:
 | `Due at` | Time of the next departure (`HH:MM`). |
 | `Stop ID`, `Route` | The configured stop and route. |
 | `Occupancy` | Occupancy of the next vehicle, e.g. `MANY_SEATS_AVAILABLE`, if published. |
+| `occupancy_percentage` | How full the next vehicle is, if published. |
+| `carriages` | Each car of the next train, front to back as published: `id`, `label`, `carriage_sequence`, `occupancy` and `occupancy_percentage`. Only if published, and not recorded in history. |
+| `direction_id` | The configured direction, if set. |
 | `latitude`, `longitude` | Position of the next vehicle, if published. Shows the sensor on the map. |
 | `Next bus`, `Next bus due in`, `Next bus occupancy` | The same for the departure after that. |
-| `departures` | Up to 10 upcoming departures, each with `route_id`, `trip_id`, `vehicle_id`, `time`, `due_in` and `occupancy`. Not recorded in history. |
+| `departures` | Up to 10 upcoming departures, each with `route_id`, `trip_id`, `vehicle_id`, `direction_id`, `time`, `due_in` and `occupancy`, plus `occupancy_percentage` and `carriages` if published. Not recorded in history. |
 
 Arrival times are used when the feed publishes them, otherwise departure times.
 Canceled trips and skipped stops are left out.
+
+Some agencies publish crowding only per car. `Occupancy` and
+`occupancy_percentage` are then the average over the cars.
 
 ## Finding feeds, stop IDs and route IDs
 
@@ -172,9 +179,13 @@ Canceled trips and skipped stops are left out.
   Seattle's route 48 is `100228`, for example.
 * Many agencies use a different stop ID for each direction (NYC subway stop
   `F16S` is the southbound platform of `F16`).
+* A few agencies use one stop ID for both directions, for example at
+  center-platform metro stations. Set the **direction ID** (`0` or `1`, from
+  `trips.txt`) to follow one of them. This only works if the realtime feed
+  publishes directions; NYC's subway feed doesn't, for example.
 * For feeds set up in the UI, **Download diagnostics** on the integration shows
-  which route IDs currently appear at each of your stops. Credentials are
-  redacted.
+  which route IDs and direction IDs currently appear at each of your stops.
+  Credentials are redacted.
 
 ## Troubleshooting
 

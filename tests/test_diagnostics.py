@@ -52,15 +52,19 @@ async def test_diagnostics(
             "title": "Any bus at 514",
             "stop_id": "514",
             "route_id": None,
+            "direction_id": None,
             "departures_at_stop": 3,
             "routes_at_stop": ["100", "200"],
+            "directions_at_stop": [0],
         },
         {
             "title": "Downtown to airport",
             "stop_id": "514",
             "route_id": "100",
+            "direction_id": None,
             "departures_at_stop": 3,
             "routes_at_stop": ["100", "200"],
+            "directions_at_stop": [0],
         },
     ]
 

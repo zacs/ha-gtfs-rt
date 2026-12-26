@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+* **Direction filter.** A departure can be limited to one `direction_id`, for
+  stops served in both directions (#43, thanks @simbaja). Each entry in
+  `departures` also has a `direction_id`.
+* **Crowding per car.** `occupancy_percentage` and `carriages` attributes, for
+  feeds that publish them. When a feed only publishes crowding per car,
+  `Occupancy` is the average (#43).
+
+### Fixed
+
+* When a trip update and a vehicle position disagree about which vehicle runs a
+  trip, the vehicle reported on that trip is used (#43).
+
 ## 1.0.0
 
 A rewrite that brings the integration up to current Home Assistant standards and

@@ -11,6 +11,7 @@ from homeassistant.config_entries import ConfigSubentry
 from homeassistant.core import HomeAssistant
 
 from .const import (
+    CONF_DIRECTION_ID,
     CONF_HEADERS,
     CONF_ROUTE,
     CONF_STOP_ID,
@@ -55,8 +56,17 @@ def _departure_diagnostics(
         "title": subentry.title,
         "stop_id": subentry.data[CONF_STOP_ID],
         "route_id": subentry.data.get(CONF_ROUTE),
+        "direction_id": subentry.data.get(CONF_DIRECTION_ID),
         "departures_at_stop": len(at_stop),
         "routes_at_stop": sorted({departure.route_id for departure in at_stop}),
+        # Empty when the feed never says, so a direction filter can't match.
+        "directions_at_stop": sorted(
+            {
+                departure.direction_id
+                for departure in at_stop
+                if departure.direction_id is not None
+            }
+        ),
     }
 
 
