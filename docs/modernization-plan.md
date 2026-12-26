@@ -203,8 +203,7 @@ stale-devices ✅ (HA removes a subentry's device and entities when it's deleted
     `package_constraints.txt`. It has already caught a real bug: the entry
     reconfigure flow used an API that 2025.6 doesn't have.
   * `hassfest` (HA's manifest/translation/config-flow validator)
-  * HACS validation (the `topics` check is skipped until the repository has
-    GitHub topics. 0.1.0's `hacs.json` also used the removed `domains` key, which
+  * HACS validation (0.1.0's `hacs.json` used the removed `domains` key, which
     current HACS rejects.)
 * Dependabot keeps the test harness and actions current, so a new HA release
   that breaks something shows up as a red PR instead of a user bug report.

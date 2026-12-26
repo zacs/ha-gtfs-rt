@@ -57,6 +57,13 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
       - run: pip install ${{ matrix.install }}
+      # Home Assistant doesn't pin its transitive dependencies in its package
+      # metadata, only in this file. Without it a new release of one of them
+      # can break the test harness.
+      - if: matrix.name == 'latest'
+        run: >-
+          pip install -r requirements_test.txt -c
+          "$(python -c 'import homeassistant; print(homeassistant.__path__[0])')/package_constraints.txt"
       - run: pytest --cov --cov-report=term-missing
 
   hassfest:
@@ -73,5 +80,3 @@ jobs:
       - uses: hacs/action@main
         with:
           category: integration
-          # Remove once the repository has GitHub topics (e.g. home-assistant, hacs, gtfs).
-          ignore: topics
