@@ -10,6 +10,9 @@
 * **Crowding per car.** `occupancy_percentage` and `carriages` attributes, for
   feeds that publish them. When a feed only publishes crowding per car,
   `Occupancy` is the average (#43).
+* **Feeds that only publish delays.** Add the agency's static GTFS URL, and times
+  are worked out from the schedule (#36). It also fills in missing route and
+  direction IDs, and stop IDs when a feed only numbers its stops.
 
 ### Fixed
 

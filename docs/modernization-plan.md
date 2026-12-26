@@ -159,12 +159,11 @@ stale-devices ✅ (HA removes a subentry's device and entities when it's deleted
 
 ## 7. Deliberately out of scope (and why)
 
-* **Static GTFS (`stops.txt`, `stop_times.txt`).** It would unlock delay-only
-  feeds (#36), human-readable stop/route names, and `stop_sequence`-only feeds.
-  But it means downloading and indexing tens of MB of zip per agency, which is
-  heavy on a Raspberry Pi and needs its own refresh schedule. If added later, it
-  should be an opt-in `static_gtfs_url` on the feed entry, feeding the same
-  `feed.py` pipeline.
+* **Static GTFS (`stops.txt`, `stop_times.txt`).** *Added after 1.0.0* as an
+  opt-in `static_gtfs_url`, for delay-only (#36) and `stop_sequence`-only feeds.
+  `schedule.py` streams the zip and keeps only the configured stops, so memory
+  use stays small whatever the agency's size. Human-readable stop and route
+  names are still out of scope.
 * **Service alerts** (#21). Different message type with different UX
   (event/binary sensor). A good follow-up.
 * **YAML auto-import / deprecation.** Keeping YAML costs ~40 lines because it

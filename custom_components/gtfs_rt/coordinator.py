@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import logging
@@ -10,17 +10,22 @@ import logging
 from google.transit import gtfs_realtime_pb2
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_HEADERS,
+    CONF_STATIC_GTFS_URL,
+    CONF_STOP_ID,
     CONF_TRIP_UPDATE_URL,
     CONF_VEHICLE_POSITION_URL,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
+    SCHEDULE_REFRESH_INTERVAL,
+    SCHEDULE_RETRY_INTERVAL,
+    SUBENTRY_TYPE_DEPARTURE,
 )
 from .feed import (
     Departure,
@@ -31,6 +36,7 @@ from .feed import (
     parse_feed,
     to_datetime,
 )
+from .schedule import Schedule, async_download, load_schedule, schedule_headers
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -57,6 +63,8 @@ class GtfsRtCoordinator(DataUpdateCoordinator[GtfsRtData]):
         *,
         trip_update_url: str,
         vehicle_position_url: str | None = None,
+        static_gtfs_url: str | None = None,
+        stop_ids: Collection[str] = (),
         headers: Mapping[str, str] | None = None,
         update_interval: timedelta = DEFAULT_SCAN_INTERVAL,
     ) -> None:
@@ -70,9 +78,14 @@ class GtfsRtCoordinator(DataUpdateCoordinator[GtfsRtData]):
         )
         self.trip_update_url = trip_update_url
         self.vehicle_position_url = vehicle_position_url
+        self.static_gtfs_url = static_gtfs_url
+        self._stop_ids = frozenset(stop_ids)
         self._headers = dict(headers or {})
         self._session = async_get_clientsession(hass)
         self.vehicle_feed_error: str | None = None
+        self.schedule: Schedule | None = None
+        self.schedule_error: str | None = None
+        self._schedule_due = dt_util.utcnow()
         # YAML setups keep running when the first poll fails; start empty, not None.
         self.data = GtfsRtData(departures={}, feed_timestamp=None)
 
@@ -86,6 +99,12 @@ class GtfsRtCoordinator(DataUpdateCoordinator[GtfsRtData]):
             entry,
             trip_update_url=entry.data[CONF_TRIP_UPDATE_URL],
             vehicle_position_url=entry.data.get(CONF_VEHICLE_POSITION_URL),
+            static_gtfs_url=entry.data.get(CONF_STATIC_GTFS_URL),
+            stop_ids=[
+                subentry.data[CONF_STOP_ID]
+                for subentry in entry.subentries.values()
+                if subentry.subentry_type == SUBENTRY_TYPE_DEPARTURE
+            ],
             headers=entry.data.get(CONF_HEADERS),
         )
 
@@ -117,13 +136,51 @@ class GtfsRtCoordinator(DataUpdateCoordinator[GtfsRtData]):
                     _LOGGER.info("Vehicle positions feed is available again")
                 self.vehicle_feed_error = None
 
+        self._async_refresh_schedule_if_due()
         departures = await self.hass.async_add_executor_job(
-            build_departures, trip_feed, vehicle_feed, dt_util.utcnow()
+            build_departures, trip_feed, vehicle_feed, dt_util.utcnow(), self.schedule
         )
         feed_timestamp = None
         if trip_feed.header.HasField("timestamp"):
             feed_timestamp = to_datetime(trip_feed.header.timestamp)
         return GtfsRtData(departures=departures, feed_timestamp=feed_timestamp)
+
+    @callback
+    def _async_refresh_schedule_if_due(self) -> None:
+        """Load the static schedule in the background; it can take a minute."""
+        now = dt_util.utcnow()
+        if not self.static_gtfs_url or not self._stop_ids or now < self._schedule_due:
+            return
+        # Also keeps polls from starting a second download during this one.
+        self._schedule_due = now + SCHEDULE_RETRY_INTERVAL
+        load = self._async_load_schedule(self.static_gtfs_url)
+        name = f"{DOMAIN} static schedule"
+        if self.config_entry:
+            self.config_entry.async_create_background_task(self.hass, load, name)
+        else:
+            self.hass.async_create_background_task(load, name)
+
+    async def _async_load_schedule(self, url: str) -> None:
+        headers = schedule_headers(url, self.trip_update_url, self._headers)
+        try:
+            file = await async_download(self._session, url, headers)
+            schedule = await self.hass.async_add_executor_job(
+                load_schedule, file, self._stop_ids
+            )
+        except FeedError as err:
+            if self.schedule_error is None:
+                _LOGGER.warning("Static GTFS schedule unavailable: %s", err)
+            self.schedule_error = str(err)
+            return
+        if self.schedule_error is not None:
+            _LOGGER.info("Static GTFS schedule is available again")
+        self.schedule_error = None
+        self._schedule_due = dt_util.utcnow() + SCHEDULE_REFRESH_INTERVAL
+        first_load = self.schedule is None
+        self.schedule = schedule
+        if first_load:
+            # Sensors may have been waiting for it.
+            await self.async_refresh()
 
     async def _async_load(self, url: str) -> gtfs_realtime_pb2.FeedMessage:
         content = await async_fetch(self._session, url, self._headers)

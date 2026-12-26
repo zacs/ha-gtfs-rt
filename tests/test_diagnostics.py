@@ -17,7 +17,16 @@ from pytest_homeassistant_custom_component.typing import ClientSessionGenerator
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
-from .common import TRIP_URL, VEHICLE_URL, add_trip, at, make_feed, standard_feeds
+from .common import (
+    SCHEDULE_URL,
+    TRIP_URL,
+    VEHICLE_URL,
+    add_trip,
+    at,
+    make_feed,
+    make_schedule,
+    standard_feeds,
+)
 
 
 async def test_diagnostics(
@@ -27,10 +36,14 @@ async def test_diagnostics(
     config_entry: MockConfigEntry,
 ) -> None:
     """Diagnostics help match IDs and never leak credentials."""
+    mock_feeds.get(SCHEDULE_URL, content=make_schedule())
     assert await async_setup_component(hass, "diagnostics", {})
     config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        config_entry, data={**config_entry.data, "static_gtfs_url": SCHEDULE_URL}
+    )
     assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     diagnostics = await get_diagnostics_for_config_entry(
         hass, hass_client, config_entry
@@ -40,10 +53,13 @@ async def test_diagnostics(
     assert diagnostics["feed"] == {
         "trip_update_url": "https://transit.example.com/**REDACTED**",
         "vehicle_position_url": "https://transit.example.com/**REDACTED**",
+        "static_gtfs_url": "https://files.example.org/**REDACTED**",
         "headers": {"x-api-key": "**REDACTED**"},
         "last_update_success": True,
         "last_exception": None,
         "vehicle_feed_error": None,
+        "schedule_error": None,
+        "scheduled_trips_at_stops": 0,
         "feed_timestamp": "2026-01-15T17:00:00+00:00",
         "stops_with_departures": 1,
     }

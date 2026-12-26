@@ -51,6 +51,7 @@ from .const import (
     CONF_DIRECTION_ID,
     CONF_HEADERS,
     CONF_ROUTE,
+    CONF_STATIC_GTFS_URL,
     CONF_STOP_ID,
     CONF_TRIP_UPDATE_URL,
     CONF_VEHICLE_POSITION_URL,
@@ -77,6 +78,7 @@ PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
         vol.Exclusive(CONF_APIKEY, "headers"): cv.string,
         vol.Exclusive(CONF_HEADERS, "headers"): {cv.string: cv.string},
         vol.Optional(CONF_VEHICLE_POSITION_URL): cv.string,
+        vol.Optional(CONF_STATIC_GTFS_URL): cv.string,
         vol.Optional(CONF_DEPARTURES, default=[]): [
             {
                 vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
@@ -104,6 +106,8 @@ async def async_setup_platform(
         None,
         trip_update_url=config[CONF_TRIP_UPDATE_URL],
         vehicle_position_url=config.get(CONF_VEHICLE_POSITION_URL),
+        static_gtfs_url=config.get(CONF_STATIC_GTFS_URL),
+        stop_ids=[departure[CONF_STOP_ID] for departure in config[CONF_DEPARTURES]],
         headers=_yaml_headers(config),
         update_interval=max(
             config.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),

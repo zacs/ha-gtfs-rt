@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+import io
 from typing import Any
+import zipfile
 
 from freezegun.api import FrozenDateTimeFactory
 from google.transit import gtfs_realtime_pb2
@@ -16,6 +18,7 @@ NOW = datetime(2026, 1, 15, 17, 0, tzinfo=UTC)
 
 TRIP_URL = "https://transit.example.com/trip-updates.pb?key=SECRET"
 VEHICLE_URL = "https://transit.example.com/vehicle-positions.pb?key=SECRET"
+SCHEDULE_URL = "https://files.example.org/gtfs.zip?key=SECRET"
 
 
 def at(minutes: float) -> int:
@@ -136,3 +139,27 @@ async def advance_time(
     freezer.tick(timedelta(seconds=seconds))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
+
+
+def make_schedule(**files: str) -> bytes:
+    """Return a static GTFS zip; keyword arguments replace or add files.
+
+    Trip `t` on route 100 is due at A, B and C at 12:05, 12:10 and 12:15 New
+    York time, which is 5, 10 and 15 minutes after NOW.
+    """
+    contents = {
+        "agency": "agency_name,agency_timezone\nExample,America/New_York\n",
+        "trips": "route_id,service_id,trip_id,direction_id\n100,weekday,t,1\n",
+        "stop_times": (
+            "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n"
+            "t,12:05:00,12:05:00,A,1\n"
+            "t,12:10:00,12:11:00,B,2\n"
+            "t,12:15:00,12:15:00,C,3\n"
+        ),
+        **files,
+    }
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, content in contents.items():
+            archive.writestr(f"{name}.txt", content)
+    return buffer.getvalue()
