@@ -8,15 +8,19 @@ per-agency special cases.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Iterator, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import aiohttp
 from google.protobuf import json_format
 from google.protobuf.message import DecodeError
 from google.transit import gtfs_realtime_pb2
+
+if TYPE_CHECKING:
+    from .schedule import Schedule, ScheduledStop
 
 # Some servers content-negotiate and return JSON or HTML unless asked for protobuf.
 ACCEPT = "application/x-protobuf, application/octet-stream;q=0.9, */*;q=0.8"
@@ -105,16 +109,28 @@ async def async_fetch(
     request_headers = dict(headers)
     if not any(key.lower() == "accept" for key in request_headers):
         request_headers["Accept"] = ACCEPT
+    async with request(session, url, request_headers, REQUEST_TIMEOUT) as response:
+        return await response.read()
+
+
+@asynccontextmanager
+async def request(
+    session: aiohttp.ClientSession,
+    url: str,
+    headers: Mapping[str, str],
+    client_timeout: aiohttp.ClientTimeout,
+) -> AsyncIterator[aiohttp.ClientResponse]:
+    """Request a URL, turning any failure into a FeedError."""
     try:
         async with session.get(
-            url, headers=request_headers, timeout=REQUEST_TIMEOUT
+            url, headers=headers, timeout=client_timeout
         ) as response:
             # Messages deliberately leave out the URL: it often contains an API key.
             if response.status in (401, 403):
                 raise FeedAuthError(f"HTTP {response.status}")
             if response.status >= 400:
                 raise FeedFetchError(f"HTTP {response.status}")
-            return await response.read()
+            yield response
     except TimeoutError as err:
         raise FeedFetchError("request timed out") from err
     except aiohttp.ClientConnectionError as err:
@@ -151,8 +167,13 @@ def build_departures(
     trip_feed: gtfs_realtime_pb2.FeedMessage,
     vehicle_feed: gtfs_realtime_pb2.FeedMessage | None,
     now: datetime,
+    schedule: Schedule | None = None,
 ) -> dict[str, list[Departure]]:
-    """Index upcoming departures by stop ID, soonest first."""
+    """Index upcoming departures by stop ID, soonest first.
+
+    The static schedule is only needed for what the feed leaves out: times,
+    when it publishes just delays, and routes and directions.
+    """
     vehicles = _VehicleIndex(vehicle_feed)
     now_ts = now.timestamp()
     departures: defaultdict[str, list[Departure]] = defaultdict(list)
@@ -176,25 +197,26 @@ def build_departures(
         # route_id and direction_id are optional when trip_id is set. Only a
         # position reported for this same trip says which route/direction it is;
         # the vehicle may still be finishing a different trip.
-        route_id = trip.route_id or (trip_vehicle.route_id if trip_vehicle else "")
-        direction_id = (
-            int(trip.direction_id)
-            if trip.HasField("direction_id")
-            else (trip_vehicle.direction_id if trip_vehicle else None)
+        scheduled = schedule.trips.get(trip.trip_id) if schedule else None
+        route_id = (
+            trip.route_id
+            or (trip_vehicle.route_id if trip_vehicle else "")
+            or (scheduled.route_id if scheduled else "")
         )
+        direction_id = trip.direction_id if trip.HasField("direction_id") else None
+        if direction_id is None and trip_vehicle:
+            direction_id = trip_vehicle.direction_id
+        if direction_id is None and scheduled:
+            direction_id = scheduled.direction_id
         vehicle_id = trip_update.vehicle.id or (vehicle.vehicle_id if vehicle else None)
 
-        for update in trip_update.stop_time_update:
-            if (
-                not update.stop_id
-                or _name(_StopRelationship, update.schedule_relationship)
-                in _SKIPPED_STOPS
-            ):
+        times = list(_published_times(trip_update, now_ts))
+        if schedule:
+            times.extend(_scheduled_times(trip_update, schedule, now))
+        for stop_id, timestamp in times:
+            if (when := to_datetime(timestamp)) is None:
                 continue
-            timestamp = _next_event_time(update, now_ts)
-            if timestamp is None or (when := to_datetime(timestamp)) is None:
-                continue
-            departures[update.stop_id].append(
+            departures[stop_id].append(
                 Departure(
                     route_id=route_id,
                     trip_id=trip.trip_id,
@@ -214,6 +236,111 @@ def build_departures(
     for stop_departures in departures.values():
         stop_departures.sort(key=lambda departure: departure.time)
     return dict(departures)
+
+
+def _published_times(
+    trip_update: gtfs_realtime_pb2.TripUpdate, now_ts: float
+) -> Iterator[tuple[str, int]]:
+    """Yield the stops, and times still to come, that the feed gives directly."""
+    for update in trip_update.stop_time_update:
+        if not update.stop_id or _is_skipped(update):
+            continue
+        if (timestamp := _next_event_time(update, now_ts)) is not None:
+            yield update.stop_id, timestamp
+
+
+def _scheduled_times(
+    trip_update: gtfs_realtime_pb2.TripUpdate, schedule: Schedule, now: datetime
+) -> Iterator[tuple[str, int]]:
+    """Yield the stops and times that need the schedule to work out."""
+    trip = trip_update.trip
+    scheduled = schedule.trips.get(trip.trip_id)
+    # Added and duplicated trips don't run at their scheduled times.
+    if (
+        scheduled is None
+        or _name(_TripRelationship, trip.schedule_relationship) != "SCHEDULED"
+    ):
+        return
+    now_ts = now.timestamp()
+    for stop in scheduled.stops:
+        update = _update_for(trip_update, stop)
+        if update is not None and _has_time(update):
+            # Already yielded, unless the feed only identifies stops by sequence.
+            timestamp = _next_event_time(update, now_ts)
+            if not update.stop_id and not _is_skipped(update) and timestamp:
+                yield stop.stop_id, timestamp
+            continue
+        delays = _delays_at(trip_update, stop, update)
+        if delays is None:
+            continue
+        for seconds, delay in zip((stop.arrival, stop.departure), delays, strict=True):
+            timestamp = int(schedule.timestamp(seconds, trip.start_date, now)) + delay
+            if timestamp > now_ts:
+                yield stop.stop_id, timestamp
+                break
+
+
+def _update_for(
+    trip_update: gtfs_realtime_pb2.TripUpdate, stop: ScheduledStop
+) -> gtfs_realtime_pb2.TripUpdate.StopTimeUpdate | None:
+    update: gtfs_realtime_pb2.TripUpdate.StopTimeUpdate
+    for update in trip_update.stop_time_update:
+        if (
+            update.stop_sequence == stop.sequence
+            if update.HasField("stop_sequence")
+            else update.stop_id == stop.stop_id
+        ):
+            return update
+    return None
+
+
+def _delays_at(
+    trip_update: gtfs_realtime_pb2.TripUpdate,
+    stop: ScheduledStop,
+    update: gtfs_realtime_pb2.TripUpdate.StopTimeUpdate | None,
+) -> tuple[int, int] | None:
+    """Return the arrival and departure delay at a stop, or None if unknown."""
+    if update is not None:
+        if _is_skipped(update):
+            return None
+        arrival, departure = update.arrival, update.departure
+        if arrival.HasField("delay") or departure.HasField("delay"):
+            return (
+                (arrival if arrival.HasField("delay") else departure).delay,
+                (departure if departure.HasField("delay") else arrival).delay,
+            )
+    # A delay carries over to the stops after it until the next update. Skipped
+    # stops don't change it, but "no data" does.
+    delay = trip_update.delay if trip_update.HasField("delay") else None
+    for earlier in trip_update.stop_time_update:
+        if (
+            not earlier.HasField("stop_sequence")
+            or earlier.stop_sequence >= stop.sequence
+        ):
+            continue
+        relationship = _name(_StopRelationship, earlier.schedule_relationship)
+        if relationship == "NO_DATA":
+            delay = None
+        elif relationship != "SKIPPED":
+            delays = [
+                event.delay
+                for event in (earlier.arrival, earlier.departure)
+                if event.HasField("delay")
+            ]
+            if delays:
+                delay = delays[-1]
+            elif _has_time(earlier):
+                # How late that is would take the schedule for that stop too.
+                delay = None
+    return None if delay is None else (delay, delay)
+
+
+def _is_skipped(update: gtfs_realtime_pb2.TripUpdate.StopTimeUpdate) -> bool:
+    return _name(_StopRelationship, update.schedule_relationship) in _SKIPPED_STOPS
+
+
+def _has_time(update: gtfs_realtime_pb2.TripUpdate.StopTimeUpdate) -> bool:
+    return bool(update.arrival.HasField("time") or update.departure.HasField("time"))
 
 
 def _next_event_time(

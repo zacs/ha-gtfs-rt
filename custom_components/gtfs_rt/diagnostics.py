@@ -14,6 +14,7 @@ from .const import (
     CONF_DIRECTION_ID,
     CONF_HEADERS,
     CONF_ROUTE,
+    CONF_STATIC_GTFS_URL,
     CONF_STOP_ID,
     CONF_TRIP_UPDATE_URL,
     CONF_VEHICLE_POSITION_URL,
@@ -28,15 +29,20 @@ async def async_get_config_entry_diagnostics(
     coordinator = entry.runtime_data
     data = coordinator.data
     vehicle_url = entry.data.get(CONF_VEHICLE_POSITION_URL)
+    static_url = entry.data.get(CONF_STATIC_GTFS_URL)
+    schedule = coordinator.schedule
     last_exception = coordinator.last_exception
     return {
         "feed": {
             CONF_TRIP_UPDATE_URL: _redact_url(entry.data[CONF_TRIP_UPDATE_URL]),
             CONF_VEHICLE_POSITION_URL: vehicle_url and _redact_url(vehicle_url),
+            CONF_STATIC_GTFS_URL: static_url and _redact_url(static_url),
             CONF_HEADERS: dict.fromkeys(entry.data.get(CONF_HEADERS, {}), REDACTED),
             "last_update_success": coordinator.last_update_success,
             "last_exception": str(last_exception) if last_exception else None,
             "vehicle_feed_error": coordinator.vehicle_feed_error,
+            "schedule_error": coordinator.schedule_error,
+            "scheduled_trips_at_stops": len(schedule.trips) if schedule else None,
             "feed_timestamp": data.feed_timestamp and data.feed_timestamp.isoformat(),
             "stops_with_departures": len(data.departures),
         },

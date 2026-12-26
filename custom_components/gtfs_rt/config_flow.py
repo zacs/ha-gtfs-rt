@@ -34,6 +34,7 @@ from .const import (
     CONF_DIRECTION_ID,
     CONF_HEADERS,
     CONF_ROUTE,
+    CONF_STATIC_GTFS_URL,
     CONF_STOP_ID,
     CONF_TRIP_UPDATE_URL,
     CONF_VEHICLE_POSITION_URL,
@@ -47,6 +48,7 @@ from .feed import (
     async_fetch,
     parse_feed,
 )
+from .schedule import async_download, check_schedule, schedule_headers
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -60,6 +62,7 @@ FEED_SCHEMA = vol.Schema(
         vol.Optional(CONF_NAME): TextSelector(),
         vol.Required(CONF_TRIP_UPDATE_URL): _URL_SELECTOR,
         vol.Optional(CONF_VEHICLE_POSITION_URL): _URL_SELECTOR,
+        vol.Optional(CONF_STATIC_GTFS_URL): _URL_SELECTOR,
         vol.Optional(CONF_HEADERS): ObjectSelector(),
     }
 )
@@ -225,25 +228,38 @@ async def _async_validate_feed(
         CONF_TRIP_UPDATE_URL: user_input[CONF_TRIP_UPDATE_URL].strip(),
         CONF_HEADERS: {str(key): str(value) for key, value in headers.items()},
     }
-    if vehicle_url := (user_input.get(CONF_VEHICLE_POSITION_URL) or "").strip():
-        data[CONF_VEHICLE_POSITION_URL] = vehicle_url
+    for key in (CONF_VEHICLE_POSITION_URL, CONF_STATIC_GTFS_URL):
+        if url := (user_input.get(key) or "").strip():
+            data[key] = url
 
     errors: dict[str, str] = {}
     placeholders: dict[str, str] = {}
     session = async_get_clientsession(hass)
-    for key in (CONF_TRIP_UPDATE_URL, CONF_VEHICLE_POSITION_URL):
+    for key in (CONF_TRIP_UPDATE_URL, CONF_VEHICLE_POSITION_URL, CONF_STATIC_GTFS_URL):
         if key not in data:
             continue
         try:
-            content = await async_fetch(session, data[key], data[CONF_HEADERS])
-            await hass.async_add_executor_job(parse_feed, content)
+            if key == CONF_STATIC_GTFS_URL:
+                schedule = await async_download(
+                    session,
+                    data[key],
+                    schedule_headers(
+                        data[key], data[CONF_TRIP_UPDATE_URL], data[CONF_HEADERS]
+                    ),
+                )
+                await hass.async_add_executor_job(check_schedule, schedule)
+            else:
+                content = await async_fetch(session, data[key], data[CONF_HEADERS])
+                await hass.async_add_executor_job(parse_feed, content)
         except FeedAuthError:
             errors[key] = "invalid_auth"
         except FeedFetchError as err:
             errors[key] = "cannot_connect"
             placeholders["details"] = str(err)
         except InvalidFeedError as err:
-            errors[key] = "invalid_feed"
+            errors[key] = (
+                "invalid_schedule" if key == CONF_STATIC_GTFS_URL else "invalid_feed"
+            )
             placeholders["details"] = str(err)
         except Exception:
             _LOGGER.exception("Unexpected error validating %s", key)

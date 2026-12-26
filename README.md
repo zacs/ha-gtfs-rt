@@ -9,6 +9,7 @@ it) where the vehicle is and how full it is.
 * One sensor per stop, optionally limited to one route or direction.
 * Vehicle location on the map and occupancy, from an optional vehicle positions feed.
 * Works with any header- or URL-based API key, and with protobuf or JSON feeds.
+* Can use the agency's static schedule for feeds that only publish delays.
 
 Requires Home Assistant 2025.6 or newer.
 
@@ -36,7 +37,8 @@ Copy `custom_components/gtfs_rt` into `<config>/custom_components/` (create the
    ```text
    x-api-key: YOUR_KEY
    ```
-   The feed is downloaded and checked before it is saved.
+   The feed is downloaded and checked before it is saved. If it only publishes
+   delays, also enter the [static GTFS URL](#feeds-that-only-publish-delays).
 3. On the integration's page, choose **Add departure** for each stop you want to
    track. Enter the **stop ID**, and optionally a **route ID** (leave it empty to
    see the next departure of any route), a **direction ID** and a **name**.
@@ -131,6 +133,7 @@ sensor:
 | --- | --- | --- |
 | `trip_update_url` | yes | The GTFS-realtime TripUpdates feed. |
 | `vehicle_position_url` | no | The GTFS-realtime VehiclePositions feed, used for location and occupancy. |
+| `static_gtfs_url` | no | The agency's static GTFS schedule (a ZIP file), for [feeds that only publish delays](#feeds-that-only-publish-delays). |
 | `headers` | no | HTTP headers sent to both feeds, e.g. an API key header. |
 | `api_key` / `apikey` / `x_api_key` | no | Shortcuts for an `Authorization`, `apikey` or `x-api-key` header. Use at most one of these or `headers`. |
 | `departures` | yes | The stops to track. |
@@ -168,6 +171,25 @@ Canceled trips and skipped stops are left out.
 Some agencies publish crowding only per car. `Occupancy` and
 `occupancy_percentage` are then the average over the cars.
 
+## Feeds that only publish delays
+
+Some agencies publish how late a trip is, but not when it leaves. Set the
+**static GTFS URL** (`static_gtfs_url` in YAML) to the agency's schedule, and
+times are worked out as the scheduled time plus the delay. The schedule also
+fills in route and direction IDs that the feed leaves out. Leave it unset if your
+feed already has all of these: the download can be tens of megabytes.
+
+* The schedule is downloaded in the background after startup, when departures
+  change, and once a day. Only your stops are kept in memory. A large agency can
+  take a minute or more on a Raspberry Pi; until then, sensors that need it are
+  `unknown`.
+* Use a URL that always has the current schedule. An outdated one won't contain
+  the trips in the realtime feed.
+* Your HTTP headers are only sent if the schedule is on the same host as the trip
+  updates feed.
+* Only trips in the realtime feed are shown, not the rest of the timetable.
+  Frequency-based trips aren't supported.
+
 ## Finding feeds, stop IDs and route IDs
 
 * The [Mobility Database](https://mobilitydatabase.org) and
@@ -182,7 +204,8 @@ Some agencies publish crowding only per car. `Occupancy` and
 * A few agencies use one stop ID for both directions, for example at
   center-platform metro stations. Set the **direction ID** (`0` or `1`, from
   `trips.txt`) to follow one of them. This only works if the realtime feed
-  publishes directions; NYC's subway feed doesn't, for example.
+  publishes directions, or the static schedule has the same trip IDs. NYC's
+  subway feed doesn't publish them, for example.
 * For feeds set up in the UI, **Download diagnostics** on the integration shows
   which route IDs and direction IDs currently appear at each of your stops.
   Credentials are redacted.
@@ -196,8 +219,8 @@ Some agencies publish crowding only per car. `Occupancy` and
 * **The sensor is `unknown`**: nothing is currently predicted for that stop and
   route. Check the IDs (see above), and remember many feeds only include trips
   that are already running.
-* **Feeds that only publish delays** (no times) aren't supported yet; they need
-  the static schedule to work out times.
+  If the feed only publishes delays, it needs the
+  [static schedule](#feeds-that-only-publish-delays).
 * To get debug logs:
   ```yaml
   logger:
